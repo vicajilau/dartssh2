@@ -181,8 +181,9 @@ socket in
 Two things are not available in a browser:
 
 - `chacha20-poly1305@openssh.com`, because PointyCastle's Poly1305 needs
-  full-width 64-bit integers. It sits third in the default cipher list, so
-  AES-GCM or AES-CTR is negotiated instead and nothing needs doing. Only
+  full-width 64-bit integers. In a browser it sits third in the default
+  cipher list, so AES-GCM or AES-CTR is negotiated instead and nothing needs
+  doing. Only
   pinning it explicitly will fail.
 - `SftpFile.downloadToRandomAccess`, which takes a `dart:io`
   `RandomAccessFile`, and there is no local file to hand it. Use
@@ -830,16 +831,19 @@ void main() async {
 
 Each list is ordered by preference and the first algorithm the server also
 supports is the one that gets used. The defaults put modern algorithms first,
-as OpenSSH does in `myproposal.h`, but not in exactly its order: OpenSSH
-proposes ChaCha20-Poly1305 first, which dartssh2 places after AES-GCM because
-it does not work in a browser (see [Web support](#web-support)), and it orders
-host keys and NIST curves differently:
+as OpenSSH does in `myproposal.h`, but not in exactly its order: host keys and
+NIST curves are ordered differently, and the cipher order depends on the
+platform, because the ciphers' speed does. On the Dart VM, ChaCha20-Poly1305
+leads, as in OpenSSH; in pure Dart it is about 25 times faster than AES-GCM.
+On Windows, AES-GCM leads, since it runs on the system's CNG provider there.
+In a browser, AES-GCM leads, because ChaCha20-Poly1305 cannot run there (see
+[Web support](#web-support)):
 
 | | Default order |
 |---|---|
 | **Key exchange** | ML-KEM-768 + X25519 → curve25519 → ECDH NIST → DH group-exchange/group14 SHA-256 |
 | **Host key** | `ssh-ed25519` → `rsa-sha2-512/256` → ECDSA |
-| **Cipher** | AES-GCM → ChaCha20-Poly1305 → AES-CTR |
+| **Cipher** | ChaCha20-Poly1305 → AES-GCM → AES-CTR on the Dart VM; AES-GCM → ChaCha20-Poly1305 → AES-CTR on Windows and in a browser |
 | **Integrity** | ETM variants → `hmac-sha2-256/512` → `hmac-sha1` |
 
 Everything else in the lists above is implemented but **left out of the
