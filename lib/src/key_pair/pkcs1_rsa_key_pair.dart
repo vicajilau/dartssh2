@@ -5,6 +5,7 @@ import 'package:asn1lib/asn1lib.dart';
 import 'package:convert/convert.dart';
 import 'package:dartssh2/src/algorithm/ssh_cipher_type.dart';
 import 'package:dartssh2/src/hostkey/hostkey_rsa.dart';
+import 'package:dartssh2/src/key_pair/pem_dek_info.dart';
 import 'package:dartssh2/src/ssh_errors.dart';
 import 'package:dartssh2/src/ssh_hostkey.dart';
 import 'package:dartssh2/src/ssh_key_pair.dart';
@@ -25,10 +26,7 @@ class RsaKeyPair {
 
   /// Decodes an [RsaKeyPair] from a parsed [SSHPem] structure.
   factory RsaKeyPair.decode(SSHPem pem) {
-    final dekInfoHeader = pem.headers['DEK-Info'];
-
-    final dekInfo =
-        dekInfoHeader != null ? RsaKeyPairDEKInfo.parse(dekInfoHeader) : null;
+    final dekInfo = decodeDekInfoHeader(pem);
 
     final keyBlob = pem.content;
 
@@ -47,7 +45,16 @@ class RsaKeyPair {
         throw ArgumentError('passphrase is required for encrypted key');
       }
       final passphraseBytes = Utf8Encoder().convert(passphrase);
-      keyBlob = _decryptPrivateKeyBlob(passphraseBytes);
+      try {
+        keyBlob = _decryptPrivateKeyBlob(passphraseBytes);
+      } on SSHKeyDecodeError {
+        rethrow;
+      } on UnsupportedError {
+        rethrow;
+      } catch (e) {
+        // A ciphertext that is not a whole number of blocks, for example.
+        throw SSHKeyDecodeError('Failed to decrypt private key', e);
+      }
     }
 
     try {
