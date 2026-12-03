@@ -204,8 +204,9 @@ MAA=
     );
   });
 
-  test('SSHKeyPair.fromPem throws decode error on short DEK-Info IV', () {
-    for (final iv in ['', '00', 'FB1AD0F158BF11']) {
+  test('SSHKeyPair.fromPem throws decode error on invalid DEK-Info IV length',
+      () {
+    for (final iv in ['', '00', 'FB1AD0F158BF11', '00' * 17]) {
       final pem = rsaPrivateEncrypted.replaceFirst(
         RegExp(r'DEK-Info: AES-128-CBC,[0-9A-F]+'),
         'DEK-Info: AES-128-CBC,$iv',
