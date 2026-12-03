@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Accelerated SSH AES-128-GCM and AES-256-GCM packets on Windows using the system CNG provider. Other platforms continue to use PointyCastle.
+
 - Added tests that pin down how the handshake and authentication timeouts end a connection: it is closed, `done` reports the timeout, and a success that arrives later does not reopen it. The behavior is unchanged. [#261](https://github.com/vicajilau/dartssh2/pull/261)
 
 ## [4.2.0] - 2026-11-26

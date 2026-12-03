@@ -78,6 +78,16 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }} # required
           verbose: true # optional (default = false)
 
+  test-windows-aes-gcm:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - run: dart pub get
+      - run: dart test test/src/windows_aes_gcm_test.dart test/src/ssh_transport_aead_test.dart
+
   # README.md documents web as a supported platform, but nothing compiled the
   # test suite to JavaScript: ByteData.getUint64/setUint64, used throughout
   # the AEAD ciphers and SFTP, throw `UnsupportedError` under dart2js

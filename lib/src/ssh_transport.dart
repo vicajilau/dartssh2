@@ -25,6 +25,7 @@ import 'package:dartssh2/src/utils/int.dart';
 import 'package:dartssh2/src/hostkey/hostkey_ed25519.dart';
 import 'package:dartssh2/src/utils/list.dart';
 import 'package:dartssh2/src/utils/openssh_chacha20_poly1305.dart';
+import 'package:dartssh2/src/utils/windows_aes_gcm.dart';
 import 'package:dartssh2/src/message/msg_ext_info.dart';
 import 'package:dartssh2/src/message/msg_kex.dart';
 import 'package:dartssh2/src/message/msg_kex_dh.dart';
@@ -559,8 +560,17 @@ class SSHTransport {
     required Uint8List input,
     required bool forEncryption,
   }) {
-    final cipher = GCMBlockCipher(AESEngine());
     final nonce = _nonceForSequence(iv, sequence);
+    final accelerated = tryWindowsAesGcm(
+      key: key,
+      nonce: nonce,
+      aad: aad,
+      input: input,
+      forEncryption: forEncryption,
+    );
+    if (accelerated != null) return accelerated;
+
+    final cipher = GCMBlockCipher(AESEngine());
     cipher.init(
       forEncryption,
       AEADParameters(KeyParameter(key), 128, nonce, aad),
