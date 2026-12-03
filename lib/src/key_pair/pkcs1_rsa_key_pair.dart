@@ -47,12 +47,8 @@ class RsaKeyPair {
       final passphraseBytes = Utf8Encoder().convert(passphrase);
       try {
         keyBlob = _decryptPrivateKeyBlob(passphraseBytes);
-      } on SSHKeyDecodeError {
-        rethrow;
-      } on UnsupportedError {
-        rethrow;
-      } catch (e) {
-        // A ciphertext that is not a whole number of blocks, for example.
+      } on FormatException catch (e) {
+        // A ciphertext that is not a whole number of cipher blocks.
         throw SSHKeyDecodeError('Failed to decrypt private key', e);
       }
     }

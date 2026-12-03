@@ -230,6 +230,11 @@ MAA=
         throwsA(isA<SSHKeyDecodeError>()),
         reason: 'RSA, IV "$iv"',
       );
+      expect(
+        () => SSHKeyPair.isEncryptedPem(rsa),
+        throwsA(isA<SSHKeyDecodeError>()),
+        reason: 'isEncryptedPem, IV "$iv"',
+      );
 
       final ec = legacyEcPrivateKey.replaceFirst(
         '-----BEGIN EC PRIVATE KEY-----\n',

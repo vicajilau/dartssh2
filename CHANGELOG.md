@@ -2,7 +2,7 @@
 
 - Added tests that pin down how the handshake and authentication timeouts end a connection: it is closed, `done` reports the timeout, and a success that arrives later does not reopen it. The behavior is unchanged. [#261](https://github.com/vicajilau/dartssh2/pull/261)
 - Fixed `SSHKeyPair.fromPem` throwing `RangeError` or `ArgumentError` instead of `SSHKeyDecodeError` for an encrypted RSA key whose `DEK-Info` IV has the wrong length. [#262](https://github.com/vicajilau/dartssh2/pull/262)
-- Fixed `SSHKeyPair.fromPem` throwing `FormatException` instead of `SSHKeyDecodeError` for a legacy PEM key whose `DEK-Info` header is malformed, or whose encrypted body is truncated. [#264](https://github.com/vicajilau/dartssh2/pull/264)
+- Fixed `SSHKeyPair.fromPem` throwing `FormatException` instead of `SSHKeyDecodeError` for a legacy PEM key whose `DEK-Info` header is malformed, or whose encrypted body is truncated. `SSHKeyPair.isEncryptedPem`, `RsaKeyPair.decode` and `EcKeyPair.decode` also throw `SSHKeyDecodeError` now for a malformed `DEK-Info` header, so code that catches `FormatException` there needs to catch `SSHKeyDecodeError` instead. [#264](https://github.com/vicajilau/dartssh2/pull/264)
 
 ## [4.2.0] - 2026-11-26
 
