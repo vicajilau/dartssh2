@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:asn1lib/asn1lib.dart';
 import 'package:dartssh2/src/key_pair/openssh_key_pair.dart';
+import 'package:dartssh2/src/key_pair/pem_dek_info.dart';
 import 'package:dartssh2/src/key_pair/pkcs1_rsa_key_pair.dart';
 import 'package:dartssh2/src/ssh_errors.dart';
 import 'package:dartssh2/src/ssh_pem.dart';
@@ -22,10 +23,7 @@ class EcKeyPair {
 
   /// Decodes an [EcKeyPair] from a parsed [SSHPem] structure.
   factory EcKeyPair.decode(SSHPem pem) {
-    final dekInfoHeader = pem.headers['DEK-Info'];
-
-    final dekInfo =
-        dekInfoHeader != null ? RsaKeyPairDEKInfo.parse(dekInfoHeader) : null;
+    final dekInfo = decodeDekInfoHeader(pem);
 
     final keyBlob = pem.content;
 

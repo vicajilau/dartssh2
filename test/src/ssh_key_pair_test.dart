@@ -219,6 +219,50 @@ MAA=
     }
   });
 
+  test('SSHKeyPair.fromPem throws decode error on a malformed DEK-Info IV', () {
+    for (final iv in ['ZZ', 'ABC']) {
+      final rsa = rsaPrivateEncrypted.replaceFirst(
+        RegExp(r'DEK-Info: AES-128-CBC,[0-9A-F]+'),
+        'DEK-Info: AES-128-CBC,$iv',
+      );
+      expect(
+        () => SSHKeyPair.fromPem(rsa, rsaPassphrase),
+        throwsA(isA<SSHKeyDecodeError>()),
+        reason: 'RSA, IV "$iv"',
+      );
+      expect(
+        () => SSHKeyPair.isEncryptedPem(rsa),
+        throwsA(isA<SSHKeyDecodeError>()),
+        reason: 'isEncryptedPem, IV "$iv"',
+      );
+
+      final ec = legacyEcPrivateKey.replaceFirst(
+        '-----BEGIN EC PRIVATE KEY-----\n',
+        '-----BEGIN EC PRIVATE KEY-----\n'
+            'Proc-Type: 4,ENCRYPTED\n'
+            'DEK-Info: AES-128-CBC,$iv\n\n',
+      );
+      expect(
+        () => SSHKeyPair.fromPem(ec),
+        throwsA(isA<SSHKeyDecodeError>()),
+        reason: 'EC, IV "$iv"',
+      );
+    }
+  });
+
+  test('SSHKeyPair.fromPem throws decode error on a truncated ciphertext', () {
+    // Drop the last base64 group (3 bytes) so the ciphertext is no longer a
+    // whole number of cipher blocks. The headers have to stay in the text:
+    // SSHPem.encode does not write them.
+    final lines = rsaPrivateEncrypted.trim().split('\n');
+    final last = lines.length - 2;
+    lines[last] = lines[last].substring(0, lines[last].length - 4);
+    expect(
+      () => SSHKeyPair.fromPem(lines.join('\n'), rsaPassphrase),
+      throwsA(isA<SSHKeyDecodeError>()),
+    );
+  });
+
   test('SSHKeyPair.fromPem with wrong passphrase throws on ed25519', () async {
     final pem = ed25519PrivateEncrypted;
     final passphrase = 'wrong';
