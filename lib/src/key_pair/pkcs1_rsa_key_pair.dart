@@ -66,6 +66,15 @@ class RsaKeyPair {
       throw UnsupportedError('Unsupported cipher: ${dekInfo!.algorithm}');
     }
 
+    // The IV comes from the PEM header, so validate it instead of letting a
+    // truncated one surface as a RangeError / ArgumentError.
+    if (dekInfo!.iv.length != cipher.ivSize) {
+      throw SSHKeyDecodeError(
+        'Invalid DEK-Info IV length: expected ${cipher.ivSize} bytes, '
+        'got ${dekInfo!.iv.length}',
+      );
+    }
+
     final kdfHash = _deriveKey(
       Uint8List.sublistView(dekInfo!.iv, 0, 8),
       passphrase,

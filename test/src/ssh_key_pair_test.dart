@@ -204,6 +204,21 @@ MAA=
     );
   });
 
+  test('SSHKeyPair.fromPem throws decode error on invalid DEK-Info IV length',
+      () {
+    for (final iv in ['', '00', 'FB1AD0F158BF11', '00' * 17]) {
+      final pem = rsaPrivateEncrypted.replaceFirst(
+        RegExp(r'DEK-Info: AES-128-CBC,[0-9A-F]+'),
+        'DEK-Info: AES-128-CBC,$iv',
+      );
+      expect(
+        () => SSHKeyPair.fromPem(pem, rsaPassphrase),
+        throwsA(isA<SSHKeyDecodeError>()),
+        reason: 'IV "$iv"',
+      );
+    }
+  });
+
   test('SSHKeyPair.fromPem with wrong passphrase throws on ed25519', () async {
     final pem = ed25519PrivateEncrypted;
     final passphrase = 'wrong';

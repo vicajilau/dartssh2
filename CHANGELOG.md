@@ -1,6 +1,7 @@
 ## Unreleased
 
 - Added tests that pin down how the handshake and authentication timeouts end a connection: it is closed, `done` reports the timeout, and a success that arrives later does not reopen it. The behavior is unchanged. [#261](https://github.com/vicajilau/dartssh2/pull/261)
+- Fixed `SSHKeyPair.fromPem` throwing `RangeError` or `ArgumentError` instead of `SSHKeyDecodeError` for an encrypted RSA key whose `DEK-Info` IV has the wrong length. [#262](https://github.com/vicajilau/dartssh2/pull/262)
 
 ## [4.2.0] - 2026-11-26
 
