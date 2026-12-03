@@ -2,6 +2,13 @@ import 'package:dartssh2/src/ssh_algorithm.dart';
 import 'package:pointycastle/export.dart';
 
 class SSHKexType extends SSHAlgorithm {
+  /// Hybrid post-quantum exchange of ML-KEM-768 and X25519, OpenSSH's default
+  /// since 10.0 (draft-ietf-sshm-mlkem-hybrid-kex).
+  static const mlkem768x25519 = SSHKexType._(
+    name: 'mlkem768x25519-sha256',
+    digestFactory: digestSha256,
+  );
+
   static const x25519 = SSHKexType._(
     name: 'curve25519-sha256@libssh.org',
     digestFactory: digestSha256,

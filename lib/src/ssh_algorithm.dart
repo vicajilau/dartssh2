@@ -56,6 +56,7 @@ class SSHAlgorithms {
   /// `hmac-sha2-[256|512]-96` variants.
   const SSHAlgorithms({
     this.kex = const [
+      SSHKexType.mlkem768x25519,
       SSHKexType.x25519Rfc,
       SSHKexType.x25519,
       SSHKexType.nistp521,

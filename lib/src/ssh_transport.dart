@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:dartssh2/src/hostkey/hostkey_ecdsa.dart';
 import 'package:dartssh2/src/hostkey/hostkey_rsa.dart';
 import 'package:dartssh2/src/kex/kex_dh.dart';
+import 'package:dartssh2/src/kex/kex_mlkem768x25519.dart';
 import 'package:dartssh2/src/kex/kex_nist.dart';
 import 'package:dartssh2/src/kex/kex_x25519.dart';
 import 'package:dartssh2/src/message/msg_debug.dart';
@@ -250,9 +251,11 @@ class SSHTransport {
   /// [_verifiedHostkeyFingerprint] on rekey.
   SSHHostkeyType? _verifiedHostkeyType;
 
-  /// Shared secret derived from the key exchange process. Kept to derive the
-  /// cipher IV, cipher key and MAC key.
-  BigInt? _sharedSecret;
+  /// Shared secret derived from the key exchange process, encoded as the
+  /// exchange hash takes it: an mpint, or a string for the hybrid
+  /// post-quantum exchanges. Kept to derive the cipher IV, cipher key and MAC
+  /// key.
+  Uint8List? _sharedSecret;
 
   /// A [BlockCipher] to encrypt data sent to the other side.
   BlockCipher? _encryptCipher;
@@ -1328,7 +1331,7 @@ class SSHTransport {
   Uint8List _deriveKey(SSHDeriveKeyType keyType, int keySize) {
     return SSHKexUtils.deriveKey(
       digest: _kexType!.createDigest(),
-      sharedSecret: _sharedSecret!,
+      encodedSecret: _sharedSecret!,
       exchangeHash: _exchangeHash!,
       keyType: keyType,
       sessionId: sessionId!,
@@ -1473,6 +1476,8 @@ class SSHTransport {
     if (kex is SSHKexDH) {
       message = SSH_Message_KexDH_Init(e: kex.e);
     } else if (kex is SSHKexECDH) {
+      message = SSH_Message_KexECDH_Init(kex.publicKey);
+    } else if (kex is SSHKexHybrid) {
       message = SSH_Message_KexECDH_Init(kex.publicKey);
     } else {
       throw StateError('No key exchange algorithm negotiated');
@@ -1772,6 +1777,12 @@ class SSHTransport {
       case SSHKexType.x25519Rfc:
         _kex = SSHKexX25519();
         break;
+      // ML-KEM-768 key generation and decapsulation take a few milliseconds
+      // on the VM (about 12 ms compiled to JavaScript), too little to be
+      // worth an isolate, for the same reason as X25519 above.
+      case SSHKexType.mlkem768x25519:
+        _kex = SSHKexMLKem768X25519();
+        break;
       case SSHKexType.nistp256:
         _kex = SSHKexNist.p256();
         break;
@@ -1831,7 +1842,7 @@ class SSHTransport {
     late Uint8List hostSignature;
     late Uint8List serverKexKey;
     late Uint8List clientKexKey;
-    late BigInt sharedSecret;
+    late Uint8List sharedSecret;
 
     if (kex is SSHKexDH) {
       final message = kexType.isGroupExchange
@@ -1842,7 +1853,9 @@ class SSHTransport {
       hostSignature = message.signature;
       serverKexKey = encodeBigInt(message.f);
       clientKexKey = encodeBigInt(kex.e);
-      sharedSecret = await kex.computeSecretAsync(message.f);
+      sharedSecret = SSHKexUtils.encodeMpintSecret(
+        await kex.computeSecretAsync(message.f),
+      );
     } else if (kex is SSHKexECDH) {
       final message = SSH_Message_KexECDH_Reply.decode(payload);
       printTrace?.call('<- $socket: $message');
@@ -1850,7 +1863,20 @@ class SSHTransport {
       hostSignature = message.signature;
       serverKexKey = message.ecdhPublicKey;
       clientKexKey = kex.publicKey;
-      sharedSecret = kex.computeSecret(message.ecdhPublicKey);
+      sharedSecret = SSHKexUtils.encodeMpintSecret(
+        kex.computeSecret(message.ecdhPublicKey),
+      );
+    } else if (kex is SSHKexHybrid) {
+      // Same reply as ECDH; ecdhPublicKey carries S_REPLY.
+      final message = SSH_Message_KexECDH_Reply.decode(payload);
+      printTrace?.call('<- $socket: $message');
+      hostkey = message.hostPublicKey;
+      hostSignature = message.signature;
+      serverKexKey = message.ecdhPublicKey;
+      clientKexKey = kex.publicKey;
+      sharedSecret = SSHKexUtils.encodeStringSecret(
+        kex.computeSecret(message.ecdhPublicKey),
+      );
     } else {
       throw UnimplementedError('$kex');
     }
@@ -1865,7 +1891,7 @@ class SSHTransport {
       hostKey: hostkey,
       clientPublicKey: clientKexKey,
       serverPublicKey: serverKexKey,
-      sharedSecret: sharedSecret,
+      encodedSecret: sharedSecret,
     );
 
     if (!disableHostkeyVerification) {
@@ -2134,7 +2160,8 @@ class SSHTransportTestHooks {
   Uint8List? get verifiedHostkeyFingerprint =>
       _transport._verifiedHostkeyFingerprint;
 
-  set sharedSecret(BigInt? value) => _transport._sharedSecret = value;
+  set sharedSecret(BigInt? value) => _transport._sharedSecret =
+      value == null ? null : SSHKexUtils.encodeMpintSecret(value);
 
   BlockCipher? get encryptCipher => _transport._encryptCipher;
   set encryptCipher(BlockCipher? value) => _transport._encryptCipher = value;
