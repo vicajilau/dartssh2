@@ -829,8 +829,11 @@ void main() async {
 ### Default preferences
 
 Each list is ordered by preference and the first algorithm the server also
-supports is the one that gets used. The defaults match what OpenSSH proposes
-in `myproposal.h`:
+supports is the one that gets used. The defaults put modern algorithms first,
+as OpenSSH does in `myproposal.h`, but not in exactly its order: OpenSSH
+proposes ChaCha20-Poly1305 first, which dartssh2 places after AES-GCM because
+it does not work in a browser (see [Web support](#web-support)), and it orders
+host keys and NIST curves differently:
 
 | | Default order |
 |---|---|
