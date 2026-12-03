@@ -86,7 +86,20 @@ jobs:
         with:
           sdk: stable
       - run: dart pub get
-      - run: dart test test/src/windows_aes_gcm_test.dart test/src/ssh_transport_aead_test.dart
+      - run: dart test --coverage=coverage test/src/windows_aes_gcm_test.dart test/src/ssh_transport_aead_test.dart
+      - name: Build LCOV report with Git-relative paths
+        shell: bash
+        run: |
+          dart run coverage:format_coverage --lcov --in=coverage/test --out=coverage/lcov.info --report-on=lib --base-directory=. --packages=.dart_tool/package_config.json
+          sed -i '/^SF:/s|\\|/|g' coverage/lcov.info
+      - name: Upload Windows coverage
+        uses: codecov/codecov-action@v7
+        with:
+          files: ./coverage/lcov.info
+          flags: unittests
+          name: windows-aes-gcm
+          fail_ci_if_error: true
+          token: ${{ secrets.CODECOV_TOKEN }}
 
   # README.md documents web as a supported platform, but nothing compiled the
   # test suite to JavaScript: ByteData.getUint64/setUint64, used throughout
