@@ -806,6 +806,7 @@ void main() async {
 - `ssh-ed25519`
 
 **Key exchange**: 
+- `mlkem768x25519-sha256` (post-quantum hybrid)
 - `curve25519-sha256`
 - `ecdh-sha2-nistp[256|384|521] `
 - `diffie-hellman-group-exchange-sha[1|256]`
@@ -828,12 +829,15 @@ void main() async {
 ### Default preferences
 
 Each list is ordered by preference and the first algorithm the server also
-supports is the one that gets used. The defaults match what OpenSSH proposes
-in `myproposal.h`:
+supports is the one that gets used. The defaults put modern algorithms first,
+as OpenSSH does in `myproposal.h`, but not in exactly its order: OpenSSH
+proposes ChaCha20-Poly1305 first, which dartssh2 places after AES-GCM because
+it does not work in a browser (see [Web support](#web-support)), and it orders
+host keys and NIST curves differently:
 
 | | Default order |
 |---|---|
-| **Key exchange** | curve25519 → ECDH NIST → DH group-exchange/group14 SHA-256 |
+| **Key exchange** | ML-KEM-768 + X25519 → curve25519 → ECDH NIST → DH group-exchange/group14 SHA-256 |
 | **Host key** | `ssh-ed25519` → `rsa-sha2-512/256` → ECDSA |
 | **Cipher** | AES-GCM → ChaCha20-Poly1305 → AES-CTR |
 | **Integrity** | ETM variants → `hmac-sha2-256/512` → `hmac-sha1` |

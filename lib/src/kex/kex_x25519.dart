@@ -26,7 +26,13 @@ class SSHKexX25519 implements SSHKexECDH {
   SSHKexX25519._({required this.privateKey, required this.publicKey});
 
   @override
-  BigInt computeSecret(Uint8List remotePublicKey) {
+  BigInt computeSecret(Uint8List remotePublicKey) =>
+      decodeBigIntWithSign(1, computeSharedKey(remotePublicKey));
+
+  /// The raw 32-byte X25519 shared secret with [remotePublicKey], after the
+  /// checks RFC 8731 requires. The hybrid post-quantum exchanges hash these
+  /// bytes as they are, where [computeSecret] turns them into an mpint.
+  Uint8List computeSharedKey(Uint8List remotePublicKey) {
     // https://tools.ietf.org/html/rfc8731#section-3 MUSTs: "Clients and
     // servers MUST also abort if the length of the received public keys are
     // not the expected lengths." Without this a short or overlong key would
@@ -58,7 +64,7 @@ class SSHKexX25519 implements SSHKexECDH {
       );
     }
 
-    return decodeBigIntWithSign(1, secret);
+    return secret;
   }
 }
 

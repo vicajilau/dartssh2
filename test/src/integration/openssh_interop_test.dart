@@ -45,6 +45,7 @@ void main() {
     }
 
     for (final kex in const [
+      SSHKexType.mlkem768x25519,
       SSHKexType.x25519,
       SSHKexType.nistp256,
       SSHKexType.nistp384,

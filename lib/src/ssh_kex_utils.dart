@@ -30,6 +30,18 @@ abstract class SSHKexUtils {
     return null;
   }
 
+  /// The shared secret K as the exchange hash and key derivation take it
+  /// for the classic exchanges, which hash it as an mpint (RFC 4253 §8).
+  static Uint8List encodeMpintSecret(BigInt secret) =>
+      (SSHMessageWriter()..writeMpint(secret)).takeBytes();
+
+  /// The shared secret K as the hybrid post-quantum exchanges hash it, as a
+  /// string (draft-ietf-sshm-mlkem-hybrid-kex).
+  static Uint8List encodeStringSecret(Uint8List secret) =>
+      (SSHMessageWriter()..writeString(secret)).takeBytes();
+
+  /// [encodedSecret] is K already encoded, by [encodeMpintSecret] or
+  /// [encodeStringSecret], since how it is hashed depends on the exchange.
   static Uint8List computeExchangeHash({
     required Digest digest,
     SSHKexDH? groupExchange,
@@ -40,7 +52,7 @@ abstract class SSHKexUtils {
     required Uint8List hostKey,
     required Uint8List clientPublicKey,
     required Uint8List serverPublicKey,
-    required BigInt sharedSecret,
+    required Uint8List encodedSecret,
   }) {
     final writer = SSHMessageWriter();
     writer.writeUtf8(clientVersion);
@@ -59,7 +71,7 @@ abstract class SSHKexUtils {
 
     writer.writeString(clientPublicKey);
     writer.writeString(serverPublicKey);
-    writer.writeMpint(sharedSecret);
+    writer.writeBytes(encodedSecret);
 
     final message = writer.takeBytes();
     digest.update(message, 0, message.length);
@@ -68,10 +80,11 @@ abstract class SSHKexUtils {
     return result;
   }
 
-  /// Derive various keys from the exchange hash.
+  /// Derive various keys from the exchange hash. [encodedSecret] is K as for
+  /// [computeExchangeHash].
   static Uint8List deriveKey({
     required Digest digest,
-    required BigInt sharedSecret,
+    required Uint8List encodedSecret,
     required Uint8List exchangeHash,
     required SSHDeriveKeyType keyType,
     required Uint8List sessionId,
@@ -81,7 +94,7 @@ abstract class SSHKexUtils {
 
     while (result.length < keySize) {
       final writer = SSHMessageWriter();
-      writer.writeMpint(sharedSecret);
+      writer.writeBytes(encodedSecret);
       writer.writeBytes(exchangeHash);
       if (result.isEmpty) {
         writer.writeUint8(keyType.magicChar);
