@@ -63,4 +63,29 @@ g1O5wsVZjzX9a6/Zo4ikAAAAGWpmb3V0dHNAVVNBSkZPVVRUU00ubG9jYWwBAgME
     expect(decoded.headers, pem.headers);
     expect(decoded.content, pem.content);
   });
+
+  test('SSHPem keeps a header value that contains a colon', () {
+    final pem = SSHPem(
+      'RSA PRIVATE KEY',
+      {'Comment': 'user@host: laptop'},
+      Uint8List(48),
+    );
+
+    expect(SSHPem.decode(pem.encode()).headers, pem.headers);
+  });
+
+  test('SSHPem.encode rejects a header it could not read back', () {
+    for (final headers in [
+      {'Name:': 'value'},
+      {'Na\nme': 'value'},
+      {'Name': 'line one\nline two'},
+      {'Name': 'value\r'},
+    ]) {
+      expect(
+        () => SSHPem('RSA PRIVATE KEY', headers, Uint8List(48)).encode(),
+        throwsArgumentError,
+        reason: '$headers',
+      );
+    }
+  });
 }
