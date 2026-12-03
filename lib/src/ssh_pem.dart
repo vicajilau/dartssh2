@@ -79,6 +79,12 @@ class SSHPem {
     final encoded = base64.encode(content);
     final builder = StringBuffer();
     builder.writeln('-----BEGIN $type-----');
+    if (headers.isNotEmpty) {
+      for (final header in headers.entries) {
+        builder.writeln('${header.key}: ${header.value}');
+      }
+      builder.writeln();
+    }
     for (var i = 0; i < encoded.length; i += lineLength) {
       final chunk = encoded.substring(i, min(i + lineLength, encoded.length));
       builder.writeln(chunk);
