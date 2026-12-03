@@ -13,6 +13,16 @@ import 'package:test/test.dart';
 
 import '../test_utils.dart';
 
+/// [pem] with the last [bytes] bytes of its body cut off, headers kept.
+String truncated(String pem, int bytes) {
+  final decoded = SSHPem.decode(pem);
+  return SSHPem(
+    decoded.type,
+    decoded.headers,
+    Uint8List.sublistView(decoded.content, 0, decoded.content.length - bytes),
+  ).encode(64);
+}
+
 void main() {
   final rsaPrivate = fixture('ssh-rsa/id_rsa');
   final rsaPrivateOpenSSH = fixture('ssh-rsa/id_rsa.openssh');
@@ -202,6 +212,112 @@ MAA=
       () => SSHKeyPair.fromPem(pem, passphrase),
       throwsA(isA<SSHKeyDecodeError>()),
     );
+  });
+
+  test('SSHKeyPair.fromPem throws decode error on invalid DEK-Info IV length',
+      () {
+    for (final iv in ['', '00', 'FB1AD0F158BF11', '00' * 17]) {
+      final pem = rsaPrivateEncrypted.replaceFirst(
+        RegExp(r'DEK-Info: AES-128-CBC,[0-9A-F]+'),
+        'DEK-Info: AES-128-CBC,$iv',
+      );
+      expect(
+        () => SSHKeyPair.fromPem(pem, rsaPassphrase),
+        throwsA(isA<SSHKeyDecodeError>()),
+        reason: 'IV "$iv"',
+      );
+    }
+  });
+
+  test('SSHKeyPair.fromPem throws decode error on a malformed DEK-Info IV', () {
+    for (final iv in ['ZZ', 'ABC']) {
+      final rsa = rsaPrivateEncrypted.replaceFirst(
+        RegExp(r'DEK-Info: AES-128-CBC,[0-9A-F]+'),
+        'DEK-Info: AES-128-CBC,$iv',
+      );
+      expect(
+        () => SSHKeyPair.fromPem(rsa, rsaPassphrase),
+        throwsA(isA<SSHKeyDecodeError>()),
+        reason: 'RSA, IV "$iv"',
+      );
+      expect(
+        () => SSHKeyPair.isEncryptedPem(rsa),
+        throwsA(isA<SSHKeyDecodeError>()),
+        reason: 'isEncryptedPem, IV "$iv"',
+      );
+
+      final ec = legacyEcPrivateKey.replaceFirst(
+        '-----BEGIN EC PRIVATE KEY-----\n',
+        '-----BEGIN EC PRIVATE KEY-----\n'
+            'Proc-Type: 4,ENCRYPTED\n'
+            'DEK-Info: AES-128-CBC,$iv\n\n',
+      );
+      expect(
+        () => SSHKeyPair.fromPem(ec),
+        throwsA(isA<SSHKeyDecodeError>()),
+        reason: 'EC, IV "$iv"',
+      );
+    }
+  });
+
+  test('SSHKeyPair.fromPem throws decode error on a truncated ciphertext', () {
+    // Three bytes short, so the ciphertext is no longer a whole number of
+    // cipher blocks.
+    expect(
+      () =>
+          SSHKeyPair.fromPem(truncated(rsaPrivateEncrypted, 3), rsaPassphrase),
+      throwsA(isA<SSHKeyDecodeError>()),
+    );
+  });
+
+  group('a malformed key is reported as SSHKeyDecodeError', () {
+    final cases = {
+      'empty text': '',
+      'missing BEGIN line':
+          ed25519Private.replaceFirst('-----BEGIN', '-----BOGUS'),
+      'missing END line': ed25519Private
+          .trim()
+          .split('\n')
+          .where((line) => !line.startsWith('-----END'))
+          .join('\n'),
+      'END type differs from BEGIN':
+          ed25519Private.replaceFirst('END OPENSSH', 'END RSA'),
+      'header line inside the body': ed25519Private.replaceFirstMapped(
+        RegExp(r'\n([A-Za-z0-9+/]{10})'),
+        (m) => '\n${m[1]}\nKey: value\n',
+      ),
+      'invalid base64': ed25519Private.replaceFirst(
+        RegExp(r'\n[A-Za-z0-9+/]{4}'),
+        '\n!!!!',
+      ),
+      'OpenSSH key with the wrong magic': SSHPem(
+        'OPENSSH PRIVATE KEY',
+        {},
+        Uint8List.fromList('wrong-magic-long-enough\x00'.codeUnits),
+      ).encode(70),
+      'truncated OpenSSH key': truncated(ed25519Private, 40),
+      'truncated encrypted OpenSSH key': truncated(ed25519PrivateEncrypted, 40),
+    };
+
+    cases.forEach((name, pem) {
+      test(name, () {
+        expect(
+          () => SSHKeyPair.fromPem(pem, ed25519PrivatePassphrase),
+          throwsA(isA<SSHKeyDecodeError>()),
+        );
+        expect(
+          () => SSHKeyPair.isEncryptedPem(pem),
+          throwsA(isA<SSHKeyDecodeError>()),
+        );
+      });
+    });
+
+    test('a wrong OpenSSH passphrase is still SSHKeyDecryptError', () {
+      expect(
+        () => SSHKeyPair.fromPem(ed25519PrivateEncrypted, 'wrong'),
+        throwsA(isA<SSHKeyDecryptError>()),
+      );
+    });
   });
 
   test('SSHKeyPair.fromPem with wrong passphrase throws on ed25519', () async {

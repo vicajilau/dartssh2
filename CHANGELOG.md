@@ -3,6 +3,10 @@
 - Accelerated SSH AES-128-GCM and AES-256-GCM packets on Windows using the system CNG provider. Other platforms continue to use PointyCastle.
 
 - Added tests that pin down how the handshake and authentication timeouts end a connection: it is closed, `done` reports the timeout, and a success that arrives later does not reopen it. The behavior is unchanged. [#261](https://github.com/vicajilau/dartssh2/pull/261)
+- Fixed `SSHKeyPair.fromPem` throwing `RangeError` or `ArgumentError` instead of `SSHKeyDecodeError` for an encrypted RSA key whose `DEK-Info` IV has the wrong length. [#262](https://github.com/vicajilau/dartssh2/pull/262)
+- Changed `RsaKeyPair.decode` and `EcKeyPair.decode` to throw `SSHKeyDecodeError` instead of `FormatException` for a malformed `DEK-Info` header, and `SSHKeyPair.fromPem` to do the same for a truncated encrypted RSA key. [#264](https://github.com/vicajilau/dartssh2/pull/264)
+- Changed `SSHKeyPair.fromPem` and `SSHKeyPair.isEncryptedPem` to throw `SSHKeyDecodeError` for any malformed key, where some inputs threw `FormatException` or `SSHPacketError`. [#265](https://github.com/vicajilau/dartssh2/pull/265)
+- Fixed `SSHPem` losing headers: `encode` dropped them, and `decode` cut a value off at a second colon. `encode` now throws `ArgumentError` for a header that would not read back. [#265](https://github.com/vicajilau/dartssh2/pull/265)
 
 ## [4.2.0] - 2026-11-26
 

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:dartssh2/dartssh2.dart';
 
 import 'package:test/test.dart';
@@ -46,5 +48,44 @@ g1O5wsVZjzX9a6/Zo4ikAAAAGWpmb3V0dHNAVVNBSkZPVVRUU00ubG9jYWwBAgME
 
   test('SSHPem.decode throws on invalid PEM', () {
     expect(() => SSHPem.decode(''), throwsA(isA<FormatException>()));
+  });
+
+  test('SSHPem.encode keeps headers', () {
+    final pem = SSHPem(
+      'RSA PRIVATE KEY',
+      {'Proc-Type': '4,ENCRYPTED', 'DEK-Info': 'AES-128-CBC,00112233'},
+      Uint8List.fromList(List.generate(100, (i) => i)),
+    );
+
+    final decoded = SSHPem.decode(pem.encode());
+
+    expect(decoded.type, pem.type);
+    expect(decoded.headers, pem.headers);
+    expect(decoded.content, pem.content);
+  });
+
+  test('SSHPem keeps a header value that contains a colon', () {
+    final pem = SSHPem(
+      'RSA PRIVATE KEY',
+      {'Comment': 'user@host: laptop'},
+      Uint8List(48),
+    );
+
+    expect(SSHPem.decode(pem.encode()).headers, pem.headers);
+  });
+
+  test('SSHPem.encode rejects a header it could not read back', () {
+    for (final headers in [
+      {'Name:': 'value'},
+      {'Na\nme': 'value'},
+      {'Name': 'line one\nline two'},
+      {'Name': 'value\r'},
+    ]) {
+      expect(
+        () => SSHPem('RSA PRIVATE KEY', headers, Uint8List(48)).encode(),
+        throwsArgumentError,
+        reason: '$headers',
+      );
+    }
   });
 }

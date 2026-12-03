@@ -5,6 +5,7 @@ import 'package:asn1lib/asn1lib.dart';
 import 'package:convert/convert.dart';
 import 'package:dartssh2/src/algorithm/ssh_cipher_type.dart';
 import 'package:dartssh2/src/hostkey/hostkey_rsa.dart';
+import 'package:dartssh2/src/key_pair/pem_dek_info.dart';
 import 'package:dartssh2/src/ssh_errors.dart';
 import 'package:dartssh2/src/ssh_hostkey.dart';
 import 'package:dartssh2/src/ssh_key_pair.dart';
@@ -25,10 +26,7 @@ class RsaKeyPair {
 
   /// Decodes an [RsaKeyPair] from a parsed [SSHPem] structure.
   factory RsaKeyPair.decode(SSHPem pem) {
-    final dekInfoHeader = pem.headers['DEK-Info'];
-
-    final dekInfo =
-        dekInfoHeader != null ? RsaKeyPairDEKInfo.parse(dekInfoHeader) : null;
+    final dekInfo = decodeDekInfoHeader(pem);
 
     final keyBlob = pem.content;
 
@@ -47,7 +45,12 @@ class RsaKeyPair {
         throw ArgumentError('passphrase is required for encrypted key');
       }
       final passphraseBytes = Utf8Encoder().convert(passphrase);
-      keyBlob = _decryptPrivateKeyBlob(passphraseBytes);
+      try {
+        keyBlob = _decryptPrivateKeyBlob(passphraseBytes);
+      } on FormatException catch (e) {
+        // A ciphertext that is not a whole number of cipher blocks.
+        throw SSHKeyDecodeError('Failed to decrypt private key', e);
+      }
     }
 
     try {
@@ -64,6 +67,15 @@ class RsaKeyPair {
 
     if (cipher == null) {
       throw UnsupportedError('Unsupported cipher: ${dekInfo!.algorithm}');
+    }
+
+    // The IV comes from the PEM header, so validate it instead of letting a
+    // truncated one surface as a RangeError / ArgumentError.
+    if (dekInfo!.iv.length != cipher.ivSize) {
+      throw SSHKeyDecodeError(
+        'Invalid DEK-Info IV length: expected ${cipher.ivSize} bytes, '
+        'got ${dekInfo!.iv.length}',
+      );
     }
 
     final kdfHash = _deriveKey(

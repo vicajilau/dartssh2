@@ -59,8 +59,11 @@ class SSHPem {
         if (pemBodyLines.isNotEmpty) {
           throw FormatException('Unexpected header line: $line');
         } else {
-          final parts = line.split(':');
-          pemHeader[parts[0].trim()] = parts[1].trim();
+          // Only the first colon separates name from value; a value such as
+          // a comment may contain more.
+          final colon = line.indexOf(':');
+          pemHeader[line.substring(0, colon).trim()] =
+              line.substring(colon + 1).trim();
           continue;
         }
       }
@@ -75,10 +78,29 @@ class SSHPem {
     return SSHPem(type, pemHeader, content);
   }
 
+  /// Encodes this PEM, writing [headers] as `Name: value` lines.
+  ///
+  /// Throws [ArgumentError] for a header that [decode] could not read back: a
+  /// name containing `:`, or a name or value spanning more than one line.
   String encode([int lineLength = 64]) {
+    for (final header in headers.entries) {
+      final name = header.key, value = header.value;
+      if (name.contains(':') || name.contains(RegExp(r'[\r\n]'))) {
+        throw ArgumentError.value(name, 'headers', 'invalid header name');
+      }
+      if (value.contains(RegExp(r'[\r\n]'))) {
+        throw ArgumentError.value(value, 'headers', 'header value spans lines');
+      }
+    }
     final encoded = base64.encode(content);
     final builder = StringBuffer();
     builder.writeln('-----BEGIN $type-----');
+    if (headers.isNotEmpty) {
+      for (final header in headers.entries) {
+        builder.writeln('${header.key}: ${header.value}');
+      }
+      builder.writeln();
+    }
     for (var i = 0; i < encoded.length; i += lineLength) {
       final chunk = encoded.substring(i, min(i + lineLength, encoded.length));
       builder.writeln(chunk);
