@@ -806,6 +806,7 @@ void main() async {
 - `ssh-ed25519`
 
 **Key exchange**: 
+- `mlkem768x25519-sha256` (post-quantum hybrid)
 - `curve25519-sha256`
 - `ecdh-sha2-nistp[256|384|521] `
 - `diffie-hellman-group-exchange-sha[1|256]`
@@ -833,7 +834,7 @@ in `myproposal.h`:
 
 | | Default order |
 |---|---|
-| **Key exchange** | curve25519 → ECDH NIST → DH group-exchange/group14 SHA-256 |
+| **Key exchange** | ML-KEM-768 + X25519 → curve25519 → ECDH NIST → DH group-exchange/group14 SHA-256 |
 | **Host key** | `ssh-ed25519` → `rsa-sha2-512/256` → ECDSA |
 | **Cipher** | AES-GCM → ChaCha20-Poly1305 → AES-CTR |
 | **Integrity** | ETM variants → `hmac-sha2-256/512` → `hmac-sha1` |

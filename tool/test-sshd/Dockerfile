@@ -3,7 +3,7 @@
 # Built here rather than pulled from a general purpose image so the offered
 # algorithms are known exactly. When a test fails, that leaves only one
 # explanation: this client got the algorithm wrong.
-FROM alpine:3.20
+FROM alpine:3.22
 
 RUN apk add --no-cache openssh-server openssh-sftp-server \
     && ssh-keygen -A \

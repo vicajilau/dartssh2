@@ -57,7 +57,7 @@ void main() {
       expect(message.kexAlgorithms, contains('ext-info-c'));
 
       // The indicators must not displace the real algorithms.
-      expect(message.kexAlgorithms.first, SSHKexType.x25519Rfc.name);
+      expect(message.kexAlgorithms.first, SSHAlgorithms().kex.first.name);
 
       transport.close();
     });
