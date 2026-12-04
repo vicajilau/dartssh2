@@ -1,3 +1,4 @@
+import 'package:dartssh2/src/algorithm/default_cipher_types.dart';
 import 'package:dartssh2/src/algorithm/ssh_cipher_type.dart';
 import 'package:dartssh2/src/algorithm/ssh_hostkey_type.dart';
 import 'package:dartssh2/src/algorithm/ssh_kex_type.dart';
@@ -38,7 +39,14 @@ class SSHAlgorithms {
   final List<SSHHostkeyType> hostkey;
 
   /// Algorithm used for the encryption.
-  final List<SSHCipherType> cipher;
+  ///
+  /// Unless given, the default depends on the platform, since the ciphers'
+  /// speed does: ChaCha20-Poly1305 first on the Dart VM, AES-GCM first on
+  /// Windows, where it runs on the system's CNG provider, and in a browser,
+  /// where ChaCha20-Poly1305 cannot run.
+  List<SSHCipherType> get cipher => _cipher ?? defaultCipherTypes();
+
+  final List<SSHCipherType>? _cipher;
 
   /// Algorithm used for the authentication.
   final List<SSHMacType> mac;
@@ -73,13 +81,7 @@ class SSHAlgorithms {
       SSHHostkeyType.ecdsa384,
       SSHHostkeyType.ecdsa256,
     ],
-    this.cipher = const [
-      SSHCipherType.aes256gcm,
-      SSHCipherType.aes128gcm,
-      SSHCipherType.chacha20poly1305,
-      SSHCipherType.aes256ctr,
-      SSHCipherType.aes128ctr,
-    ],
+    List<SSHCipherType>? cipher,
     this.mac = const [
       // Encrypt-then-MAC is preferred over the encrypt-and-MAC variants.
       SSHMacType.hmacSha256Etm,
@@ -88,5 +90,5 @@ class SSHAlgorithms {
       SSHMacType.hmacSha512,
       SSHMacType.hmacSha1,
     ],
-  });
+  }) : _cipher = cipher;
 }

@@ -118,16 +118,6 @@ void main() {
         ]));
 
     expect(
-        algorithms.cipher,
-        equals([
-          SSHCipherType.aes256gcm,
-          SSHCipherType.aes128gcm,
-          SSHCipherType.chacha20poly1305,
-          SSHCipherType.aes256ctr,
-          SSHCipherType.aes128ctr,
-        ]));
-
-    expect(
         algorithms.mac,
         equals([
           SSHMacType.hmacSha256Etm,
@@ -140,6 +130,31 @@ void main() {
 
   group('Default algorithm preferences', () {
     final algorithms = SSHAlgorithms();
+
+    test('ChaCha20-Poly1305 leads on the Dart VM outside Windows', () {
+      expect(algorithms.cipher, [
+        SSHCipherType.chacha20poly1305,
+        SSHCipherType.aes256gcm,
+        SSHCipherType.aes128gcm,
+        SSHCipherType.aes256ctr,
+        SSHCipherType.aes128ctr,
+      ]);
+    }, testOn: 'vm && !windows');
+
+    test('AES-GCM leads on Windows and in a browser', () {
+      expect(algorithms.cipher, [
+        SSHCipherType.aes256gcm,
+        SSHCipherType.aes128gcm,
+        SSHCipherType.chacha20poly1305,
+        SSHCipherType.aes256ctr,
+        SSHCipherType.aes128ctr,
+      ]);
+    }, testOn: 'windows || browser');
+
+    test('an explicit cipher list replaces the platform default', () {
+      const explicit = [SSHCipherType.aes128ctr];
+      expect(const SSHAlgorithms(cipher: explicit).cipher, explicit);
+    });
 
     test('prefer AEAD over CTR', () {
       final names = algorithms.cipher.toNameList();
