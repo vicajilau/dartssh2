@@ -183,11 +183,27 @@ Two things are not available in a browser:
 - `chacha20-poly1305@openssh.com`, because PointyCastle's Poly1305 needs
   full-width 64-bit integers. In a browser it sits third in the default
   cipher list, so AES-GCM or AES-CTR is negotiated instead and nothing needs
-  doing. Only
-  pinning it explicitly will fail.
+  doing. Only pinning it explicitly will fail.
 - `SftpFile.downloadToRandomAccess`, which takes a `dart:io`
   `RandomAccessFile`, and there is no local file to hand it. Use
   `SftpFile.downloadTo`, which takes a sink, or `SftpFile.read`.
+
+Ciphers run in pure Dart in a browser, which is fine for a terminal but slow
+for large transfers. AES-GCM, the default there, handles about 0.7 MiB/s,
+while AES-CTR with an encrypt-then-MAC integrity check handles about 1.9 MiB/s
+and costs the same on the small packets of an interactive session. If you
+move large files from a browser, you can prefer it:
+
+```dart
+final client = SSHClient(
+  socket,
+  username: 'user',
+  algorithms: SSHAlgorithms(
+    cipher: [SSHCipherType.aes256ctr, SSHCipherType.aes256gcm],
+    mac: [SSHMacType.hmacSha256Etm, SSHMacType.hmacSha512Etm],
+  ),
+);
+```
 
 ### Customize client SSH identification
 
