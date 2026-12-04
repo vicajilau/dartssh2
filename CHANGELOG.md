@@ -1,4 +1,4 @@
-## Unreleased
+## [4.3.0] - 2026-12-04
 
 - Fixed Codecov reporting a false coverage drop on pull requests while only the Windows job's partial report had arrived. [#268](https://github.com/vicajilau/dartssh2/pull/268)
 - Changed the default cipher order on the Dart VM to put ChaCha20-Poly1305 first, as OpenSSH does: in pure Dart it is about 25 times faster than AES-GCM, which led before. AES-GCM still leads on Windows, where it runs on the system's CNG provider, and in a browser. [#267](https://github.com/vicajilau/dartssh2/pull/267)
