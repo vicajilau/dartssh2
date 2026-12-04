@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Fixed Codecov reporting a false coverage drop on pull requests while only the Windows job's partial report had arrived. [#268](https://github.com/vicajilau/dartssh2/pull/268)
 - Changed the default cipher order on the Dart VM to put ChaCha20-Poly1305 first, as OpenSSH does: in pure Dart it is about 25 times faster than AES-GCM, which led before. AES-GCM still leads on Windows, where it runs on the system's CNG provider, and in a browser. [#267](https://github.com/vicajilau/dartssh2/pull/267)
 - Added the post-quantum hybrid key exchange `mlkem768x25519-sha256` and made it the first choice, as OpenSSH has since 10.0. Servers without it fall back to `curve25519-sha256` as before. [#266](https://github.com/vicajilau/dartssh2/pull/266)
 - Accelerated SSH AES-128-GCM and AES-256-GCM packets on Windows using the system CNG provider. Other platforms continue to use PointyCastle. [#263](https://github.com/vicajilau/dartssh2/pull/263)

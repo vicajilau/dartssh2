@@ -1,3 +1,11 @@
+# Two jobs upload unit test coverage for each commit: the Linux suite and the
+# Windows job, which covers the code that only runs on Windows. Wait for both,
+# or a status computed from the Windows upload alone, a subset of the tests,
+# reports a coverage drop until the Linux one arrives.
+codecov:
+  notify:
+    after_n_builds: 2
+
 coverage:
   status:
     project:
@@ -14,6 +22,7 @@ coverage:
           - unittests
 
 comment:
+  after_n_builds: 2
   layout: "reach,diff,flags,files"
   behavior: default
   require_changes: false
