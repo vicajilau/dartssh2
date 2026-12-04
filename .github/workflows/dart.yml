@@ -86,7 +86,7 @@ jobs:
         with:
           sdk: stable
       - run: dart pub get
-      - run: dart test --coverage=coverage test/src/windows_aes_gcm_test.dart test/src/ssh_transport_aead_test.dart
+      - run: dart test --coverage=coverage test/src/windows_aes_gcm_test.dart test/src/ssh_transport_aead_test.dart test/src/algorithm/ssh_cipher_type_test.dart
       - name: Build LCOV report with Git-relative paths
         shell: bash
         run: |
