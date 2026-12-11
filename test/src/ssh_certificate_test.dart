@@ -96,6 +96,50 @@ void main() {
       );
     });
 
+    test('wraps any identity, keeping its comment and probing', () {
+      final key = _key('id_ed25519');
+      final certificate = base64.decode(
+        fixture('ssh-cert/id_ed25519-cert.pub').split(' ')[1],
+      );
+      final signer = SSHIdentity.custom(
+        type: key.type,
+        publicKey: key.toPublicKey(),
+        signer: key.sign,
+        comment: 'hardware token',
+        shouldProbe: true,
+      );
+
+      final identity = SSHCertificateIdentity(signer, certificate);
+
+      expect(identity.comment, 'hardware token');
+      expect(identity.shouldProbe, isTrue);
+      expect(identity.toPublicKey().encode(), certificate);
+      expect(identity.type, 'ssh-ed25519-cert-v01@openssh.com');
+    });
+
+    test('refuses a blob that ends inside its certificate type field', () {
+      final key = _key('id_ed25519');
+      final certificate = base64.decode(
+        fixture('ssh-cert/id_ed25519-cert.pub').split(' ')[1],
+      );
+      // Type string, nonce string, the Ed25519 key string, the 8-byte serial,
+      // then 2 of the 4 bytes of the certificate type.
+      final reader = _Strings(certificate)
+        ..skipString()
+        ..skipString()
+        ..skipString();
+      final truncated = Uint8List.sublistView(
+        certificate,
+        0,
+        reader.offset + 8 + 2,
+      );
+
+      expect(
+        () => SSHCertificateIdentity(key, truncated),
+        throwsA(isA<SSHKeyDecodeError>()),
+      );
+    });
+
     test('refuses a certificate for a different key', () {
       expect(
         () => SSHCertificateIdentity.fromText(
@@ -202,6 +246,8 @@ class _Strings {
   _Strings(this.data);
   final Uint8List data;
   var _offset = 0;
+
+  int get offset => _offset;
 
   int _length() =>
       data[_offset] << 24 |
