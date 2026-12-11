@@ -1,3 +1,8 @@
+## Unreleased
+
+- Added `SSHCertificateIdentity`, which signs in with an OpenSSH user certificate (`ssh-ed25519-cert-v01@openssh.com`, `ecdsa-sha2-nistp*-cert-v01@openssh.com` and `rsa-sha2-256-cert-v01@openssh.com`). It checks that the certificate is a user certificate for its key.
+- The test OpenSSH server trusts a test user CA, and turns off per-source penalties so tests that fail authentication on purpose don't lock out the ones after them.
+
 ## [4.3.0] - 2026-12-04
 
 - Fixed Codecov reporting a false coverage drop on pull requests while only the Windows job's partial report had arrived. [#268](https://github.com/vicajilau/dartssh2/pull/268)

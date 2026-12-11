@@ -478,6 +478,30 @@ void main() async {
 }
 ```
 
+### Authenticate with a user certificate
+
+When the server trusts a certificate authority (`TrustedUserCAKeys`) rather
+than each key, pair the key with the certificate `ssh-keygen -s` signed for
+it:
+
+```dart
+final key = SSHKeyPair.fromPem(await File('id_ed25519').readAsString()).single;
+final client = SSHClient(
+  socket,
+  username: '<username>',
+  identities: [
+    SSHCertificateIdentity.fromText(
+      key,
+      await File('id_ed25519-cert.pub').readAsString(),
+    ),
+  ],
+);
+```
+
+`SSHCertificateIdentity` checks that the certificate is a user certificate for
+that key, and throws `SSHKeyDecodeError` if not. Any `SSHIdentity` can be
+certified, including an external signer.
+
 ### Authenticate with external identities (Secure Enclave, Smart Cards, Hardware Tokens)
 
 Use `SSHIdentity.custom` or implement `SSHIdentity` when signing is performed asynchronously by external hardware, the operating system, or a remote agent:
