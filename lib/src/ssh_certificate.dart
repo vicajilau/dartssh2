@@ -124,8 +124,7 @@ class SSHCertificateIdentity implements SSHIdentity {
     } on SSHKeyDecodeError {
       rethrow;
     } on SSHError catch (e) {
-      throw SSHKeyDecodeError('Malformed certificate', e);
-    } on RangeError catch (e) {
+      // The reader reports running past the end as SSHPacketError.
       throw SSHKeyDecodeError('Malformed certificate', e);
     }
   }
