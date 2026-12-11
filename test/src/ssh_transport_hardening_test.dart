@@ -9,6 +9,7 @@ import 'package:dartssh2/src/message/msg_kex.dart';
 import 'package:dartssh2/src/ssh_message.dart';
 import 'package:dartssh2/src/ssh_packet.dart';
 import 'package:dartssh2/src/utils/cipher_ext.dart';
+import 'package:dartssh2/src/utils/hostkey_fingerprint.dart';
 import 'package:pointycastle/export.dart';
 import 'package:test/test.dart';
 
@@ -553,6 +554,102 @@ void main() {
 
       expect(transport.isClosed, isFalse);
 
+      transport.close();
+    });
+  });
+
+  group('host key callbacks', () {
+    /// A transport at the point its first KEXDH reply arrives, with
+    /// [configure] choosing the host key callbacks.
+    SSHTransport primed(
+      SSHTransport Function(_CaptureSSHSocket socket) configure,
+    ) {
+      final transport = configure(_CaptureSSHSocket());
+      transportTestHooks(transport).remoteVersion = 'SSH-2.0-test';
+      transportTestHooks(transport).localKexInit =
+          Uint8List.fromList([20, 1, 2, 3]);
+      transportTestHooks(transport).remoteKexInit =
+          Uint8List.fromList([20, 4, 5, 6]);
+      transportTestHooks(transport).kexType = SSHKexType.x25519;
+      transportTestHooks(transport).hostkeyType = SSHHostkeyType.ed25519;
+      transportTestHooks(transport).clientCipherType = SSHCipherType.aes128gcm;
+      transportTestHooks(transport).kexInProgress = false;
+      transportTestHooks(transport).kex = SSHKexX25519();
+      return transport;
+    }
+
+    Uint8List reply(Uint8List hostKey) => _encodeKexEcdhReply(
+          hostPublicKey: hostKey,
+          ecdhPublicKey: SSHKexX25519().publicKey,
+          // Never checked: disableHostkeyVerification is true. The callbacks
+          // are still consulted.
+          signature: Uint8List(4),
+        );
+
+    final hostKey = Uint8List.fromList(List<int>.generate(32, (i) => i));
+
+    test('onVerifyHostKeyBlob is given the type, fingerprint and key',
+        () async {
+      String? type;
+      Uint8List? fingerprint;
+      Uint8List? blob;
+      final transport = primed((socket) => SSHTransport(
+            socket,
+            disableHostkeyVerification: true,
+            onVerifyHostKeyBlob: (t, f, b) {
+              type = t;
+              fingerprint = f;
+              blob = b;
+              return true;
+            },
+          ));
+
+      await transportTestHooks(transport).handleMessageKexReply(reply(hostKey));
+
+      expect(type, 'ssh-ed25519');
+      expect(blob, hostKey);
+      expect(fingerprint, hostkeyFingerprint(hostKey));
+      expect(transportTestHooks(transport).hostkeyVerified, isTrue);
+      expect(transport.isClosed, isFalse);
+      transport.close();
+    });
+
+    test('onVerifyHostKeyBlob returning false closes the connection', () async {
+      final transport = primed((socket) => SSHTransport(
+            socket,
+            disableHostkeyVerification: true,
+            onVerifyHostKeyBlob: (_, __, ___) async => false,
+          ));
+      final done = expectLater(
+        transport.done,
+        throwsA(isA<SSHHostkeyError>()),
+      );
+
+      await transportTestHooks(transport).handleMessageKexReply(reply(hostKey));
+
+      expect(transportTestHooks(transport).hostkeyVerified, isFalse);
+      expect(transport.isClosed, isTrue);
+      await done;
+    });
+
+    test('onVerifyHostKey is still given the type and fingerprint', () async {
+      String? type;
+      Uint8List? fingerprint;
+      final transport = primed((socket) => SSHTransport(
+            socket,
+            disableHostkeyVerification: true,
+            onVerifyHostKey: (t, f) {
+              type = t;
+              fingerprint = f;
+              return true;
+            },
+          ));
+
+      await transportTestHooks(transport).handleMessageKexReply(reply(hostKey));
+
+      expect(type, 'ssh-ed25519');
+      expect(fingerprint, hostkeyFingerprint(hostKey));
+      expect(transportTestHooks(transport).hostkeyVerified, isTrue);
       transport.close();
     });
   });
