@@ -20,6 +20,10 @@ Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.
 
 MACs hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha2-256,hmac-sha2-512
 
+TrustedUserCAKeys /etc/ssh/user_ca.pub
+# Tests fail authentication on purpose (a key the server doesn't trust), and
+# OpenSSH's per-source penalties would then refuse the tests after them.
+PerSourcePenalties no
 Subsystem sftp /usr/lib/ssh/sftp-server
 
 LogLevel VERBOSE

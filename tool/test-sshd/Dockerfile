@@ -13,6 +13,8 @@ RUN apk add --no-cache openssh-server openssh-sftp-server \
     && echo 'dartssh2-nopty:dartssh2-test-password' | chpasswd
 
 COPY sshd_config /etc/ssh/sshd_config
+# The user CA for the certificate tests (test/fixtures/ssh-cert).
+COPY user_ca.pub /etc/ssh/user_ca.pub
 
 EXPOSE 2222
 
