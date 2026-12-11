@@ -1,3 +1,7 @@
+## Unreleased
+
+- Added `SSHClient.onVerifyHostKeyBlob`, which is also given the host key blob, so a client can store the key itself on first contact rather than only its fingerprint. `onVerifyHostKey` is unchanged; setting both throws `ArgumentError`.
+
 ## [4.3.0] - 2026-12-04
 
 - Fixed Codecov reporting a false coverage drop on pull requests while only the Windows job's partial report had arrived. [#268](https://github.com/vicajilau/dartssh2/pull/268)

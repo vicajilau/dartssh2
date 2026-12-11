@@ -154,6 +154,23 @@ lookup in persistent storage. When `onVerifyHostKey` is omitted, **every host
 key is accepted**, which is only appropriate for tests and for networks you
 already trust end to end.
 
+To store the key itself on first contact (as a `known_hosts` entry, say),
+rather than only its fingerprint, pass `onVerifyHostKeyBlob` instead. It is
+also given the host key blob in SSH wire format, which is what `known_hosts`
+holds base64-encoded. Set one of the two handlers, not both:
+
+```dart
+onVerifyHostKeyBlob: (type, fingerprint, hostKey) async {
+  final known = await knownHosts.lookup('localhost', type);
+  if (known == null) {
+    if (!await promptUserToTrust(type, utf8.decode(fingerprint))) return false;
+    await knownHosts.add('localhost', type, base64.encode(hostKey));
+    return true;
+  }
+  return known == base64.encode(hostKey);
+},
+```
+
 > `disableHostkeyVerification: true` is a separate and stronger opt-out: it
 > skips the signature check as well. Do not use it outside of local testing.
 
