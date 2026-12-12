@@ -279,9 +279,8 @@ class SSHTransport {
   /// certificate nobody has checked.
   ///
   /// Kept so that a later rekey can detect the host key silently changing to
-  /// a different one, which OpenSSH treats as an error: [_hostkeyVerified]
-  /// only latches whether verification ever succeeded, not which key it
-  /// succeeded for.
+  /// a different one: [_hostkeyVerified] only latches whether verification
+  /// ever succeeded, not which key it succeeded for.
   Uint8List? _verifiedHostkeyFingerprint;
 
   /// Host key type verified during the first key exchange, checked alongside
@@ -1475,12 +1474,29 @@ class SSHTransport {
       case SSHHostkeyType.rsaSha512:
         final publicKey = SSHRsaPublicKey.decode(keyBytes);
         final signature = SSHRsaSignature.decode(signatureBytes);
+        // Signed with the algorithm negotiated, as OpenSSH's ssh_rsa_verify
+        // requires: otherwise a server could sign with SHA-1 (ssh-rsa) after
+        // negotiating rsa-sha2-512.
+        if (signature.type != _hostkeyType!.name) return false;
         return publicKey.verify(exchangeHash, signature);
       case SSHHostkeyType.ecdsa256:
       case SSHHostkeyType.ecdsa384:
       case SSHHostkeyType.ecdsa521:
-        final publicKey = SSHEcdsaPublicKey.decode(keyBytes);
+        final SSHEcdsaPublicKey publicKey;
+        try {
+          publicKey = SSHEcdsaPublicKey.decode(keyBytes);
+        } on FormatException {
+          // A curve that is not the key type's.
+          return false;
+        }
         final signature = SSHEcdsaSignature.decode(signatureBytes);
+        // The key, and so its curve, and the signature are of the type
+        // negotiated, as OpenSSH's kex_verify_host_key and ssh_ecdsa_verify
+        // require.
+        if (publicKey.type != _hostkeyType!.name ||
+            signature.type != _hostkeyType!.name) {
+          return false;
+        }
         return publicKey.verify(exchangeHash, signature);
       case null:
         throw StateError('No hostkey type negotiated');
@@ -1995,7 +2011,9 @@ class SSHTransport {
       // The signature above is re-checked on every rekey, but that only
       // proves the *current* host key is self-consistent, not that it is
       // the same key the user (or [onVerifyHostKey]) already approved.
-      // OpenSSH rejects a host key change during rekey; do the same.
+      // OpenSSH checks every exchange's host key against known_hosts; the
+      // callbacks here are asked once, so a rekey must keep the key they
+      // approved.
       final verifiedFingerprint = _verifiedHostkeyFingerprint;
       if (verifiedFingerprint == null ||
           _verifiedHostkeyType != _hostkeyType ||
