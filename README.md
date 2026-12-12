@@ -159,24 +159,58 @@ rather than only its fingerprint, pass `onVerifyHostKeyBlob` instead. It is
 also given the host key blob in SSH wire format, which is what `known_hosts`
 holds base64-encoded. Set one of the two handlers, not both.
 
-`type` is the host key algorithm that was negotiated, such as `rsa-sha2-512`,
-not the key type a `known_hosts` entry records, which for the same RSA key is
-`ssh-rsa`. Read that one from the blob with `SSHHostKey.getType`:
+`SSHKnownHosts` reads and writes the OpenSSH `known_hosts` format, so a client
+can share `~/.ssh/known_hosts` with `ssh`, and decides as `ssh` does:
 
 ```dart
-onVerifyHostKeyBlob: (type, fingerprint, hostKey) async {
-  final keyType = SSHHostKey.getType(hostKey); // e.g. ssh-rsa, ssh-ed25519
-  final known = await knownHosts.lookup('localhost', keyType);
-  if (known == null) {
-    if (!await promptUserToTrust(keyType, utf8.decode(fingerprint))) {
-      return false;
+final home = Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+final file = File('$home/.ssh/known_hosts');
+final knownHosts = SSHKnownHosts.parse(
+  await file.exists() ? await file.readAsString() : '',
+);
+
+final client = SSHClient(
+  await SSHSocket.connect('example.com', 22),
+  username: '<username>',
+  onPasswordRequest: () => '<password>',
+  // Ask for a key of a type on record first, as ssh does.
+  algorithms: SSHAlgorithms(
+    hostkey: knownHosts.hostKeyAlgorithms('example.com'),
+  ),
+  onVerifyHostKeyBlob: (type, fingerprint, hostKey) async {
+    switch (knownHosts.verify('example.com', hostKey)) {
+      case SSHKnownHostStatus.known:
+        return true;
+      case SSHKnownHostStatus.changed: // not the key on record: maybe an attack
+      case SSHKnownHostStatus.revoked:
+        return false;
+      case SSHKnownHostStatus.unknown:
+        final keyType = SSHHostKey.getType(hostKey); // e.g. ssh-ed25519
+        if (!await promptUserToTrust(keyType, utf8.decode(fingerprint))) {
+          return false;
+        }
+        final line = SSHKnownHosts.line('example.com', hostKey, hash: true);
+        await file.parent.create(recursive: true);
+        await file.writeAsString('$line\n', mode: FileMode.append);
+        return true;
     }
-    await knownHosts.add('localhost', keyType, base64.encode(hostKey));
-    return true;
-  }
-  return known == base64.encode(hostKey);
-},
+  },
+);
 ```
+
+`changed` means the host has other keys on record but not this one, of any
+type. Without `hostKeyAlgorithms`, a server with keys of several types may
+present one of a type that isn't on record, and be reported as `changed`. If
+the user confirms that the key really changed, `SSHKnownHosts.removeHost`
+drops the old lines from the file's text, as `ssh-keygen -R` does, before the
+new one is appended.
+
+Pass `port:` to each of them, `removeHost` too, for a server that is not on
+port 22; lines for the bare host also apply there, as in `ssh`. `type` is the
+host key algorithm that was negotiated, such as `rsa-sha2-512`, not the key
+type a `known_hosts` line records, which for the same RSA key is `ssh-rsa`, as
+`SSHHostKey.getType` reads from the blob. Host certificates
+(`@cert-authority` lines) are not supported yet.
 
 > `disableHostkeyVerification: true` is a separate and stronger opt-out: it
 > skips the signature check as well. Do not use it outside of local testing.

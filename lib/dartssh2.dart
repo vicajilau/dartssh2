@@ -6,6 +6,7 @@ export 'src/ssh_errors.dart';
 export 'src/ssh_hostkey.dart';
 export 'src/ssh_identity.dart';
 export 'src/ssh_key_pair.dart';
+export 'src/ssh_known_hosts.dart';
 export 'src/ssh_pem.dart';
 export 'src/ssh_session.dart';
 export 'src/ssh_signal.dart';
