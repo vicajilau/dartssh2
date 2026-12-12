@@ -273,7 +273,10 @@ class SSHTransport {
 
   /// Fingerprint of the host key verified during the first key exchange: of
   /// the whole blob, so for a certificate a rekey must present the same
-  /// certificate, as in OpenSSH, not only one for the same key.
+  /// certificate, not only one for the same key. OpenSSH checks every
+  /// exchange's host key against known_hosts, certificate authority and all;
+  /// the host key callbacks here are asked once, so a rekey can't bring a
+  /// certificate nobody has checked.
   ///
   /// Kept so that a later rekey can detect the host key silently changing to
   /// a different one, which OpenSSH treats as an error: [_hostkeyVerified]
