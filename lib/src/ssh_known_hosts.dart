@@ -9,6 +9,11 @@ import 'package:dartssh2/src/utils/list.dart';
 import 'package:pointycastle/export.dart';
 
 /// What a `known_hosts` file says about a host key. See [SSHKnownHosts.verify].
+///
+/// "Lines for the host" are those for `[host]:port` when the port is not 22.
+/// Lines for the bare host only add to them there: their `@revoked` keys are
+/// revoked, and their keys known when the `[host]:port` lines have nothing,
+/// but their other keys don't make a key [changed].
 enum SSHKnownHostStatus {
   /// A line for the host has this key.
   known,
@@ -22,7 +27,7 @@ enum SSHKnownHostStatus {
   /// A `@revoked` line for the host has this key. It must not be accepted.
   revoked,
 
-  /// No line for the host has a key.
+  /// No line for the host has this key or another one.
   unknown,
 }
 
