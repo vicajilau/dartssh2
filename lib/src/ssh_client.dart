@@ -206,6 +206,9 @@ class SSHClient {
 
   /// Set this field to enable the 'password' authentication method. Return null
   /// to skip to the next available authentication method.
+  ///
+  /// With [maxPasswordAttempts] above 1 it is called again after the server
+  /// rejects a password, so it can ask the user to retype it.
   final SSHPasswordRequestHandler? onPasswordRequest;
 
   /// Set this field to enable setting new passwords when the server requests
@@ -219,6 +222,40 @@ class SSHClient {
   /// This may be called multiple times to request additional prompts. Return
   /// null to skip to the next available authentication method.
   final SSHUserInfoRequestHandler? onUserInfoRequest;
+
+  /// The authentication methods to try, in order: an ordered allow-list.
+  ///
+  /// A method left out is never tried, even if the server offers it and its
+  /// credentials are set. A listed method with nothing to offer (no
+  /// [identities], no [onPasswordRequest], and so on) is skipped. After a
+  /// failure, the next method is the first one here that the server still
+  /// allows. Put [SSHAuthMethod.none] first to learn which methods the server
+  /// allows before offering any credentials. `none` is only sent if it is
+  /// reached before the server has rejected anything: after a rejection the
+  /// client follows the methods the server lists, which never include it.
+  /// Duplicates are ignored, and the list is copied.
+  ///
+  /// Null keeps the default order: public key, password, keyboard-interactive,
+  /// hostbased, then `none`. OpenSSH's default tries keyboard-interactive
+  /// before password.
+  final List<SSHAuthMethod>? preferredAuthMethods;
+
+  /// How many passwords to send, per authentication factor, before giving up
+  /// on the password method. Must be positive. Defaults to 1; OpenSSH's
+  /// `NumberOfPasswordPrompts` defaults to 3.
+  ///
+  /// A password-change exchange belongs to the attempt that started it, and
+  /// [onPasswordRequest] returning null gives up on the method at once. After
+  /// a partial success the next factor starts with a fresh count.
+  final int maxPasswordAttempts;
+
+  /// How many keyboard-interactive conversations to start, per authentication
+  /// factor, before giving up on that method. Must be positive. Defaults to 1.
+  ///
+  /// The prompts of one conversation count as one attempt, however many
+  /// rounds the server asks for; only a rejection starts another. Returning
+  /// null from [onUserInfoRequest] gives up on the method at once.
+  final int maxKeyboardInteractiveAttempts;
 
   /// The SSH server may send banner message at any time before authentication
   /// is successful. Set this field to receive the banner message.
@@ -305,6 +342,9 @@ class SSHClient {
     this.onPasswordRequest,
     this.onChangePasswordRequest,
     this.onUserInfoRequest,
+    List<SSHAuthMethod>? preferredAuthMethods,
+    int maxPasswordAttempts = 1,
+    int maxKeyboardInteractiveAttempts = 1,
     this.onUserauthBanner,
     this.onAuthenticated,
     this.onX11Forward,
@@ -315,7 +355,16 @@ class SSHClient {
     this.disableHostkeyVerification = false,
     this.pipelineChannelRequests = false,
     String ident = 'DartSSH_2.0',
-  }) : ident = _validateIdent(ident) {
+  })  : ident = _validateIdent(ident),
+        preferredAuthMethods = preferredAuthMethods == null
+            ? null
+            : List.unmodifiable(preferredAuthMethods.toSet()),
+        maxPasswordAttempts =
+            _validateAuthAttempts(maxPasswordAttempts, 'maxPasswordAttempts'),
+        maxKeyboardInteractiveAttempts = _validateAuthAttempts(
+          maxKeyboardInteractiveAttempts,
+          'maxKeyboardInteractiveAttempts',
+        ) {
     if (onVerifyHostKey != null && onVerifyHostKeyBlob != null) {
       throw ArgumentError(
         'Set onVerifyHostKey or onVerifyHostKeyBlob, not both',
@@ -359,6 +408,13 @@ class SSHClient {
     if (handshakeTimeout != null) {
       _handshakeTimeoutTimer = Timer(handshakeTimeout, _handleHandshakeTimeout);
     }
+  }
+
+  static int _validateAuthAttempts(int attempts, String name) {
+    if (attempts <= 0) {
+      throw ArgumentError.value(attempts, name, 'must be positive');
+    }
+    return attempts;
   }
 
   static String _validateIdent(String ident) {
@@ -409,6 +465,12 @@ class SSHClient {
   final _preferredAuthMethods = <SSHAuthMethod>[];
 
   final _exhaustedAuthMethods = <SSHAuthMethod>{};
+
+  /// Passwords and keyboard-interactive conversations sent in the current
+  /// authentication factor, against [maxPasswordAttempts] and
+  /// [maxKeyboardInteractiveAttempts].
+  var _passwordAttempts = 0;
+  var _keyboardInteractiveAttempts = 0;
 
   /// Advances every time authentication moves on, so a credential callback or
   /// signer that completes after its attempt was superseded can tell, and
@@ -1606,28 +1668,22 @@ class SSHClient {
   void _startAuthentication() {
     printDebug?.call('SSHClient._startAuthentication');
 
-    if (identities != null && identities!.isNotEmpty) {
-      _preferredAuthMethods.add(SSHAuthMethod.publicKey);
+    final preference = preferredAuthMethods ??
+        const [
+          SSHAuthMethod.publicKey,
+          SSHAuthMethod.password,
+          SSHAuthMethod.keyboardInteractive,
+          SSHAuthMethod.hostbased,
+          SSHAuthMethod.none,
+        ];
+    // `none` needs no credentials, so it is always available when listed.
+    final available = _availableAuthMethods;
+    for (final method in preference) {
+      if (method == SSHAuthMethod.none || available.contains(method)) {
+        _preferredAuthMethods.add(method);
+      }
     }
-
-    if (onPasswordRequest != null) {
-      _preferredAuthMethods.add(SSHAuthMethod.password);
-    }
-
-    if (onUserInfoRequest != null) {
-      _preferredAuthMethods.add(SSHAuthMethod.keyboardInteractive);
-    }
-
-    if (hostbasedIdentities != null &&
-        hostbasedIdentities!.isNotEmpty &&
-        hostName != null &&
-        userNameOnClientHost != null) {
-      _preferredAuthMethods.add(SSHAuthMethod.hostbased);
-    }
-
-    _authMethodsLeft
-      ..addAll(_preferredAuthMethods)
-      ..add(SSHAuthMethod.none);
+    _authMethodsLeft.addAll(_preferredAuthMethods);
 
     _tryNextAuthMethod();
   }
@@ -1683,6 +1739,7 @@ class SSHClient {
       return;
     }
 
+    _passwordAttempts++;
     _sendMessage(
       SSH_Message_Userauth_Request.password(user: username, password: password),
     );
@@ -1743,6 +1800,7 @@ class SSHClient {
 
   void _authWithKeyboardInteractive() {
     printDebug?.call('SSHClient._authWithKeyboardInteractive');
+    _keyboardInteractiveAttempts++;
     _sendMessage(
       SSH_Message_Userauth_Request.keyboardInteractive(user: username),
     );
@@ -1804,9 +1862,17 @@ class SSHClient {
   void _markCurrentAuthMethodAttempted() {
     switch (_currentAuthMethod) {
       case SSHAuthMethod.password:
+        if (_passwordAttempts >= maxPasswordAttempts) {
+          _exhaustedAuthMethods.add(SSHAuthMethod.password);
+        }
+        break;
       case SSHAuthMethod.keyboardInteractive:
+        if (_keyboardInteractiveAttempts >= maxKeyboardInteractiveAttempts) {
+          _exhaustedAuthMethods.add(SSHAuthMethod.keyboardInteractive);
+        }
+        break;
       case SSHAuthMethod.none:
-        _exhaustedAuthMethods.add(_currentAuthMethod!);
+        _exhaustedAuthMethods.add(SSHAuthMethod.none);
         break;
       case SSHAuthMethod.publicKey:
         if (_identitiesLeft.isEmpty) {
@@ -1825,6 +1891,8 @@ class SSHClient {
 
   void _resetAuthStateForNextFactor() {
     _exhaustedAuthMethods.clear();
+    _passwordAttempts = 0;
+    _keyboardInteractiveAttempts = 0;
     // OpenSSH resets public-key attempt state after partial success so the
     // next authentication factor may use publickey again. Hostbased keys are
     // consumed as they are tried and are intentionally not replenished.

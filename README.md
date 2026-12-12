@@ -488,6 +488,38 @@ curl --proxy socks5h://127.0.0.1:1080 https://ifconfig.me
 If the proxy is working, this command returns the public egress IP seen through
 the SSH tunnel.
 
+### Choose the authentication order, and retry a mistyped password
+
+```dart
+final client = SSHClient(
+  socket,
+  username: '<username>',
+  // Try these, in this order. A method left out is never tried.
+  preferredAuthMethods: const [
+    SSHAuthMethod.keyboardInteractive,
+    SSHAuthMethod.password,
+  ],
+  // Ask again after a rejected password, up to three times, as ssh(1) does.
+  maxPasswordAttempts: 3,
+  onPasswordRequest: () => promptForPassword(),
+  onUserInfoRequest: (request) => promptForResponses(request),
+);
+```
+
+Without `preferredAuthMethods` the order is public key, password,
+keyboard-interactive, then hostbased; OpenSSH tries keyboard-interactive before
+password. After a failure the client moves on to the next method in the list
+that the server still allows. Put `SSHAuthMethod.none` first to learn which
+methods the server accepts before sending any credentials.
+
+`maxPasswordAttempts` and `maxKeyboardInteractiveAttempts` default to 1. Above
+that, `onPasswordRequest` is called again after a rejected password, on the
+same connection, and a rejected keyboard-interactive conversation starts a new
+one. Returning `null` from either callback gives up on that method at once. The
+limits apply per authentication factor, so a partial success starts the count
+again. The server may still close the connection sooner (OpenSSH's
+`MaxAuthTries`).
+
 ### Authenticate with public keys
 ```dart
 void main() async {
