@@ -488,6 +488,45 @@ curl --proxy socks5h://127.0.0.1:1080 https://ifconfig.me
 If the proxy is working, this command returns the public egress IP seen through
 the SSH tunnel.
 
+### Choose the authentication order, and retry a mistyped password
+
+```dart
+var passwordPrompts = 0;
+final client = SSHClient(
+  socket,
+  username: '<username>',
+  // Try these, in this order. A method left out is never tried.
+  preferredAuthMethods: const [
+    SSHAuthMethod.keyboardInteractive,
+    SSHAuthMethod.password,
+  ],
+  // Ask again after a rejected password, up to three times, as ssh(1) does.
+  maxPasswordAttempts: 3,
+  // A call after the first means the last password was rejected, unless the
+  // server accepted it as one factor of several and wants another.
+  onPasswordRequest: () => promptForPassword(retry: passwordPrompts++ > 0),
+  onUserInfoRequest: (request) => promptForResponses(request),
+);
+```
+
+Without `preferredAuthMethods` the order is public key, password,
+keyboard-interactive, then hostbased; OpenSSH tries keyboard-interactive before
+password. After a failure the client moves on to the next method in the list
+that the server still allows. Put `SSHAuthMethod.none` first to learn which
+methods the server accepts before sending any credentials.
+
+`maxPasswordAttempts` and `maxKeyboardInteractiveAttempts` default to 1. Above
+that, `onPasswordRequest` is called again after a rejected password, on the
+same connection, and a rejected keyboard-interactive conversation starts a new
+one. Neither callback is told whether it is a retry, so count the calls to
+`onPasswordRequest`, as above, to tell the user their last password was
+rejected. (Counting calls to `onUserInfoRequest` counts prompt rounds, not
+conversations, since one conversation can have several.) Returning
+`null` from either callback gives up on that method at once. The limits apply
+per authentication factor, so a partial success starts the count again. The
+server may still close the connection sooner (OpenSSH's `MaxAuthTries`), and
+with `authTimeout` set, the time the user spends retyping counts towards it.
+
 ### Authenticate with public keys
 ```dart
 void main() async {

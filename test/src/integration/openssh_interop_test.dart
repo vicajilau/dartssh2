@@ -25,6 +25,40 @@ void main() {
       await client.close();
     });
 
+    test('retries a rejected password on the same connection', () async {
+      var prompts = 0;
+      final client = SSHClient(
+        await SSHSocket.connect(localSshdHost, localSshdPort),
+        username: localSshdUser,
+        preferredAuthMethods: const [SSHAuthMethod.password],
+        maxPasswordAttempts: 2,
+        onPasswordRequest: () =>
+            ++prompts == 1 ? 'not-the-password' : localSshdPassword,
+      );
+      final output = await client.run('echo retried');
+      expect(String.fromCharCodes(output).trim(), 'retried');
+      expect(prompts, 2);
+      await client.close();
+    });
+
+    test('by default asks for the password once', () async {
+      var prompts = 0;
+      final client = SSHClient(
+        await SSHSocket.connect(localSshdHost, localSshdPort),
+        username: localSshdUser,
+        onPasswordRequest: () {
+          prompts++;
+          return 'not-the-password';
+        },
+      );
+      await expectLater(
+        client.authenticated,
+        throwsA(isA<SSHAuthFailError>()),
+      );
+      expect(prompts, 1);
+      await client.close();
+    });
+
     // One connection per algorithm, each forced on its own, so a failure names
     // the algorithm that OpenSSH refused rather than "the handshake broke".
     for (final cipher in const [
