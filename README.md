@@ -205,10 +205,10 @@ the user confirms that the key really changed, `SSHKnownHosts.removeHost`
 drops the old lines from the file's text, as `ssh-keygen -R` does, before the
 new one is appended.
 
-Pass `port:` to all three for a server that is not on port 22; lines for the
-bare host also apply there, as in `ssh`. `type` is the host key algorithm
-that was negotiated, such as `rsa-sha2-512`, not the key type a `known_hosts`
-line records, which for the same RSA key is `ssh-rsa`, as
+Pass `port:` to each of them, `removeHost` too, for a server that is not on
+port 22; lines for the bare host also apply there, as in `ssh`. `type` is the
+host key algorithm that was negotiated, such as `rsa-sha2-512`, not the key
+type a `known_hosts` line records, which for the same RSA key is `ssh-rsa`, as
 `SSHHostKey.getType` reads from the blob. Host certificates
 (`@cert-authority` lines) are not supported yet.
 

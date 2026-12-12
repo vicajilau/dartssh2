@@ -71,7 +71,7 @@ class SSHKnownHostsEntry {
     var matched = false;
     for (final pattern in hostPatterns) {
       final negated = pattern.startsWith('!');
-      final glob = (negated ? pattern.substring(1) : pattern).toLowerCase();
+      final glob = _lowercase(negated ? pattern.substring(1) : pattern);
       if (_globMatches(glob, name)) {
         // A matching negated pattern rules the line out whatever else matches.
         if (negated) return false;
@@ -92,7 +92,7 @@ class SSHKnownHostsEntry {
 ///
 /// It reads and writes text only, so it works on every platform; reading and
 /// writing the file is left to the caller. Host names are matched as `ssh`
-/// matches them: lowercased, with `*` and `?` wildcards, `!` negation, hashed
+/// matches them: with A to Z lowercased, with `*` and `?` wildcards, `!` negation, hashed
 /// names (`|1|...`), and `[host]:port` for ports other than 22, falling back
 /// to the bare host as `ssh` does (see [verify]). Lines marked
 /// `@cert-authority` are kept in [entries] but not used by [verify], since
@@ -116,9 +116,10 @@ class SSHKnownHosts {
   final List<SSHKnownHostsEntry> entries;
 
   /// The name a `known_hosts` line records [host] and [port] under: the host,
-  /// lowercased as `ssh` does, or `[host]:port` for a port other than 22.
+  /// with A to Z lowercased as `ssh` does, or `[host]:port` for a port other
+  /// than 22.
   static String hostName(String host, {int port = 22}) {
-    final name = host.toLowerCase();
+    final name = _lowercase(host);
     return port == 22 ? name : '[$name]:$port';
   }
 
@@ -300,6 +301,14 @@ String _keyTypeOf(SSHHostkeyType algorithm) => switch (algorithm) {
       _ => algorithm.name,
     };
 
+/// [text] with A to Z lowercased and nothing else, as `ssh` lowercases host
+/// names: [String.toLowerCase] would also map other letters, some of them,
+/// like the Kelvin sign, to ASCII ones.
+String _lowercase(String text) => String.fromCharCodes([
+      for (final unit in text.codeUnits)
+        unit >= 0x41 && unit <= 0x5a ? unit + 0x20 : unit,
+    ]);
+
 /// `|1|base64(salt)|base64(HMAC-SHA1(salt, name))`, as `ssh` hashes names.
 String _hash(String name, Uint8List salt) {
   final hmac = HMac(SHA1Digest(), 64)..init(KeyParameter(salt));
@@ -325,7 +334,7 @@ bool _hashedMatches(String pattern, String name) {
 }
 
 /// [name] against [pattern], where `*` matches any run of characters and `?`
-/// any single one. Both are lowercase.
+/// any single one. Both have A to Z lowercased.
 bool _globMatches(String pattern, String name) {
   var p = 0, n = 0, star = -1, mark = 0;
   while (n < name.length) {

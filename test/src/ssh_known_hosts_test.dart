@@ -58,6 +58,16 @@ void main() {
       expect(file.verify('other.com', ed25519), SSHKnownHostStatus.unknown);
     });
 
+    test('patterns are lowercased only in A to Z', () {
+      final file = SSHKnownHosts.parse('''
+KEY.COM ssh-ed25519 ${_b64(ed25519)}
+\u212AEY2.COM ssh-ed25519 ${_b64(otherEd25519)}
+''');
+      expect(file.verify('key.com', ed25519), SSHKnownHostStatus.known);
+      expect(file.verify('key2.com', otherEd25519), SSHKnownHostStatus.unknown);
+      expect(file.verify('\u212Aey.com', ed25519), SSHKnownHostStatus.unknown);
+    });
+
     test('a * matches an empty run too', () {
       // As ssh-keygen -F finds example.com and example.comx, not example.co.
       final file =
@@ -455,6 +465,10 @@ example.com ssh-ed25519 ${_b64(ed25519)}
 
   test('hostName spells the host and port as known_hosts does', () {
     expect(SSHKnownHosts.hostName('Example.com'), 'example.com');
+    // Only A to Z, as ssh -G 'ÉXAMPLE.Com' gives Éxample.com, and the Kelvin
+    // sign stays itself rather than becoming k.
+    expect(SSHKnownHosts.hostName('ÉXAMPLE.Com'), 'Éxample.com');
+    expect(SSHKnownHosts.hostName('\u212Aey.com'), '\u212Aey.com');
     expect(
       SSHKnownHosts.hostName('Example.com', port: 2022),
       '[example.com]:2022',
@@ -532,6 +546,8 @@ const _openSshMatches = {
   'unrelated.example 22': [14],
 };
 
+/// A known_hosts file built with OpenSSH 10.5, one Ed25519 key per line, and
+/// the same file after `ssh-keygen -H`, which writes a line per host.
 const _removeFile = '''
 # a comment
 example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHl+cmzipl7HdoBJGB9awOZhvduSs3fQE2zoiaQCEQbX plain
@@ -546,6 +562,8 @@ other.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDPp1Jvfu2wpSSt4VnvOCwS+kcVDbkecC8
 EXAMPLE.COM ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFMAudktVrLIWuQKM86yDfCMtSpi2PH3nzGrWJ5Xt9/v upper
 ''';
 
+/// For each host and port, the lines `ssh-keygen -R` removed from
+/// [_removeFile], asked with the name as `ssh` spells it.
 const _removeMatches = {
   'example.com 22': [1, 2, 4, 10],
   'example.com 2022': [5],
@@ -570,6 +588,7 @@ example.*,!example.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBQsIOKSen9g54OIRsKoj
 |1|MvznjchCpS+NDdDH5cuKdwmgb4Y=|2NQWt2gepslD4WSmmwvvbuX9Jkg= ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFMAudktVrLIWuQKM86yDfCMtSpi2PH3nzGrWJ5Xt9/v upper
 ''';
 
+/// The same for [_removeFileHashed].
 const _removeMatchesHashed = {
   'example.com 22': [1, 2, 5, 11],
   'example.com 2022': [6],
