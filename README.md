@@ -160,21 +160,27 @@ also given the host key blob in SSH wire format, which is what `known_hosts`
 holds base64-encoded. Set one of the two handlers, not both.
 
 `SSHKnownHosts` reads and writes the OpenSSH `known_hosts` format, so a client
-can share `~/.ssh/known_hosts` with `ssh`, hashed lines and wildcards included:
+can share `~/.ssh/known_hosts` with `ssh`, and decides as `ssh` does:
 
 ```dart
 final file = File('${Platform.environment['HOME']}/.ssh/known_hosts');
-final knownHosts = SSHKnownHosts.parse(await file.readAsString());
+final knownHosts = SSHKnownHosts.parse(
+  await file.exists() ? await file.readAsString() : '',
+);
 
 final client = SSHClient(
   await SSHSocket.connect('example.com', 22),
   username: '<username>',
   onPasswordRequest: () => '<password>',
+  // Ask for a key of a type on record first, as ssh does.
+  algorithms: SSHAlgorithms(
+    hostkey: knownHosts.hostKeyAlgorithms('example.com'),
+  ),
   onVerifyHostKeyBlob: (type, fingerprint, hostKey) async {
     switch (knownHosts.verify('example.com', hostKey)) {
       case SSHKnownHostStatus.known:
         return true;
-      case SSHKnownHostStatus.changed: // another key on record: maybe an attack
+      case SSHKnownHostStatus.changed: // not the key on record: maybe an attack
       case SSHKnownHostStatus.revoked:
         return false;
       case SSHKnownHostStatus.unknown:
@@ -183,6 +189,7 @@ final client = SSHClient(
           return false;
         }
         final line = SSHKnownHosts.line('example.com', hostKey, hash: true);
+        await file.parent.create(recursive: true);
         await file.writeAsString('$line\n', mode: FileMode.append);
         return true;
     }
@@ -190,9 +197,14 @@ final client = SSHClient(
 );
 ```
 
-Pass `port:` to both for a server that is not on port 22. `type` is the host
-key algorithm that was negotiated, such as `rsa-sha2-512`, not the key type a
-`known_hosts` line records, which for the same RSA key is `ssh-rsa`, as
+`changed` means the host has other keys on record but not this one, of any
+type. Without `hostKeyAlgorithms`, a server with keys of several types may
+present one of a type that isn't on record, and be reported as `changed`.
+
+Pass `port:` to all three for a server that is not on port 22; lines for the
+bare host also apply there, as in `ssh`. `type` is the host key algorithm
+that was negotiated, such as `rsa-sha2-512`, not the key type a `known_hosts`
+line records, which for the same RSA key is `ssh-rsa`, as
 `SSHHostKey.getType` reads from the blob. Host certificates
 (`@cert-authority` lines) are not supported yet.
 

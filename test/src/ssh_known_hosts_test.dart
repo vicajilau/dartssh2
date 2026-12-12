@@ -14,7 +14,7 @@ Uint8List _key(String type, int fill) => (SSHMessageWriter()
 String _b64(Uint8List key) => base64.encode(key);
 
 void main() {
-  group('matches host names as OpenSSH does', () {
+  group('matches host names as ssh-keygen -F does', () {
     final file = SSHKnownHosts.parse(_openSshFile);
     final keys = [
       for (final line in const LineSplitter().convert(_openSshFile))
@@ -30,8 +30,10 @@ void main() {
         final parts = query.split(' ');
         final found = [
           for (var i = 0; i < keys.length; i++)
-            if (file.verify(parts[0], keys[i], port: int.parse(parts[1])) ==
-                SSHKnownHostStatus.known)
+            if (file.entries[i].matches(
+              parts[0],
+              port: int.parse(parts[1]),
+            ))
               i,
         ];
         expect(found, expected);
@@ -64,10 +66,85 @@ void main() {
       expect(file.verify('example.co', ed25519), SSHKnownHostStatus.unknown);
     });
 
-    test('a key of another type is unknown, not changed', () {
+    test('a key of another type is changed, as ssh reports it', () {
+      // A host recorded with an Ed25519 key that presents an RSA one could be
+      // an attacker who has no Ed25519 key to show.
       final file =
           SSHKnownHosts.parse('example.com ssh-ed25519 ${_b64(ed25519)}');
-      expect(file.verify('example.com', rsa), SSHKnownHostStatus.unknown);
+      expect(file.verify('example.com', rsa), SSHKnownHostStatus.changed);
+    });
+
+    test('a bare host applies to other ports when they say nothing', () {
+      final file =
+          SSHKnownHosts.parse('example.com ssh-ed25519 ${_b64(ed25519)}');
+      expect(
+        file.verify('example.com', ed25519, port: 2022),
+        SSHKnownHostStatus.known,
+      );
+      // Only as a fallback for a key it has: another key is new for the port,
+      // as ssh asks then, rather than changed.
+      expect(
+        file.verify('example.com', otherEd25519, port: 2022),
+        SSHKnownHostStatus.unknown,
+      );
+    });
+
+    test('[host]:port lines come before the bare host', () {
+      final file = SSHKnownHosts.parse('''
+[example.com]:2022 ssh-ed25519 ${_b64(otherEd25519)}
+example.com ssh-ed25519 ${_b64(ed25519)}
+''');
+      expect(
+        file.verify('example.com', ed25519, port: 2022),
+        SSHKnownHostStatus.changed,
+      );
+      expect(
+        file.verify('example.com', otherEd25519, port: 2022),
+        SSHKnownHostStatus.known,
+      );
+      expect(
+        file.verify('example.com', otherEd25519),
+        SSHKnownHostStatus.changed,
+      );
+    });
+
+    test('@revoked for the bare host applies to every port', () {
+      final file = SSHKnownHosts.parse('''
+[example.com]:2022 ssh-ed25519 ${_b64(ed25519)}
+@revoked example.com ssh-ed25519 ${_b64(ed25519)}
+''');
+      expect(
+        file.verify('example.com', ed25519, port: 2022),
+        SSHKnownHostStatus.revoked,
+      );
+    });
+
+    test('@revoked for [host]:port applies to that port only', () {
+      final file = SSHKnownHosts.parse('''
+example.com ssh-ed25519 ${_b64(ed25519)}
+@revoked [example.com]:2022 ssh-ed25519 ${_b64(ed25519)}
+''');
+      expect(
+        file.verify('example.com', ed25519, port: 2022),
+        SSHKnownHostStatus.revoked,
+      );
+      expect(file.verify('example.com', ed25519), SSHKnownHostStatus.known);
+    });
+
+    test('a hashed host only matches on its own', () {
+      final hashed = SSHKnownHosts.line('example.com', ed25519, hash: true)
+          .split(' ')
+          .first;
+      final file = SSHKnownHosts.parse('''
+other.com,$hashed ssh-ed25519 ${_b64(ed25519)}
+$hashed,another.com ssh-ed25519 ${_b64(ed25519)}
+''');
+      // As ssh, which reads a field starting with | as one hashed name, and
+      // any other field as patterns, where a hashed name matches nothing.
+      expect(file.entries, hasLength(2));
+      expect(file.verify('other.com', ed25519), SSHKnownHostStatus.known);
+      expect(file.verify('example.com', ed25519), SSHKnownHostStatus.unknown);
+      expect(file.verify('another.com', ed25519), SSHKnownHostStatus.unknown);
     });
 
     test('a matching line with the key wins over one with another key', () {
@@ -137,7 +214,6 @@ example.com ssh-ed25519 AAAA
 example.com ssh-ed25519 $truncatedType
 example.com ssh-ed25519 $notUtf8Type
 example.com ssh-rsa ${_b64(key)}
-|1|c2FsdA==|aGFzaA==,example.com ssh-ed25519 ${_b64(key)}
 ''');
       expect(file.entries, hasLength(1));
       expect(file.entries.single.hostPatterns, ['example.com']);
@@ -170,16 +246,104 @@ example.com ssh-rsa ${_b64(key)}
           SSHKnownHostStatus.known,
         );
         expect(
-          file.verify('example.com', key, port: port == 22 ? 2022 : 22),
-          SSHKnownHostStatus.unknown,
+          file.entries.single.matches(
+            'example.com',
+            port: port == 22 ? 2022 : 22,
+          ),
+          isFalse,
         );
       }
+    });
+
+    test('refuses a host or comment that would change the line', () {
+      for (final host in [
+        '',
+        'a.com,b.com',
+        '*',
+        'a.com b.com',
+        'a.com\n* ssh-ed25519 AAAA',
+        '!a.com',
+        '[a.com]:22',
+        '|1|x|y',
+        '@revoked',
+        '#a.com',
+      ]) {
+        expect(
+          () => SSHKnownHosts.line(host, key),
+          throwsArgumentError,
+          reason: host,
+        );
+        expect(
+          () => SSHKnownHosts.line(host, key, hash: true),
+          throwsArgumentError,
+          reason: host,
+        );
+      }
+      expect(
+        () => SSHKnownHosts.line('a.com', key, comment: 'x\n* ssh-ed25519 A'),
+        throwsArgumentError,
+      );
+      // Addresses are fine.
+      expect(SSHKnownHosts.line('::1', key, port: 2022),
+          startsWith('[::1]:2022 '));
+      expect(
+          SSHKnownHosts.line('fe80::1%eth0', key), startsWith('fe80::1%eth0 '));
     });
 
     test('two hashed lines for the same host use different salts', () {
       expect(
         SSHKnownHosts.line('example.com', key, hash: true),
         isNot(SSHKnownHosts.line('example.com', key, hash: true)),
+      );
+    });
+  });
+
+  group('hostKeyAlgorithms', () {
+    final ed25519 = _key('ssh-ed25519', 1);
+    final rsa = _key('ssh-rsa', 3);
+
+    test('puts the recorded key types first, in the given order', () {
+      final file = SSHKnownHosts.parse('''
+example.com ssh-rsa ${_b64(rsa)}
+@revoked example.com ssh-ed25519 ${_b64(ed25519)}
+''');
+      expect(file.hostKeyAlgorithms('example.com'), [
+        SSHHostkeyType.rsaSha512,
+        SSHHostkeyType.rsaSha256,
+        SSHHostkeyType.ed25519,
+        SSHHostkeyType.ecdsa521,
+        SSHHostkeyType.ecdsa384,
+        SSHHostkeyType.ecdsa256,
+      ]);
+      expect(
+        file.hostKeyAlgorithms(
+          'example.com',
+          algorithms: [SSHHostkeyType.ed25519, SSHHostkeyType.rsaSha1],
+        ),
+        [SSHHostkeyType.rsaSha1, SSHHostkeyType.ed25519],
+      );
+    });
+
+    test('counts the bare host for other ports', () {
+      final file = SSHKnownHosts.parse('''
+example.com ssh-rsa ${_b64(rsa)}
+[other.com]:2022 ssh-rsa ${_b64(rsa)}
+''');
+      expect(
+        file.hostKeyAlgorithms('example.com', port: 2022).first,
+        SSHHostkeyType.rsaSha512,
+      );
+      expect(
+        file.hostKeyAlgorithms('other.com').first,
+        SSHHostkeyType.ed25519,
+      );
+    });
+
+    test('keeps the order for a host with nothing on record', () {
+      final file = SSHKnownHosts.parse('example.com ssh-rsa ${_b64(rsa)}');
+      expect(
+        file.hostKeyAlgorithms('other.com'),
+        const SSHAlgorithms().hostkey,
       );
     });
   });

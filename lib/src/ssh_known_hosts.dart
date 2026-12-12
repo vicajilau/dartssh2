@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:dartssh2/src/algorithm/ssh_hostkey_type.dart';
+import 'package:dartssh2/src/ssh_algorithm.dart';
 import 'package:dartssh2/src/ssh_errors.dart';
 import 'package:dartssh2/src/ssh_hostkey.dart';
 import 'package:dartssh2/src/utils/list.dart';
@@ -11,15 +13,16 @@ enum SSHKnownHostStatus {
   /// A line for the host has this key.
   known,
 
-  /// A line for the host has a different key of the same type: the key has
-  /// changed since it was recorded, which is what OpenSSH reports as "REMOTE
-  /// HOST IDENTIFICATION HAS CHANGED".
+  /// Lines for the host have other keys, but none has this one: the key has
+  /// changed since it was recorded, or the server presented a key of another
+  /// type, which is what OpenSSH reports as "REMOTE HOST IDENTIFICATION HAS
+  /// CHANGED". See [SSHKnownHosts.hostKeyAlgorithms] to avoid the second.
   changed,
 
   /// A `@revoked` line for the host has this key. It must not be accepted.
   revoked,
 
-  /// No line for the host has a key of this type.
+  /// No line for the host has a key.
   unknown,
 }
 
@@ -37,7 +40,8 @@ class SSHKnownHostsEntry {
   final String? marker;
 
   /// The host patterns, as written: comma-separated in the file, here split.
-  /// A hashed host is a single `|1|salt|hash` entry.
+  /// A field that starts with `|` is a hashed host, `|1|salt|hash`, and only
+  /// matches when it stands alone, as in `ssh`.
   final List<String> hostPatterns;
 
   /// The key type, for example `ssh-ed25519` or `ssh-rsa`.
@@ -50,15 +54,20 @@ class SSHKnownHostsEntry {
   /// The comment at the end of the line, if any.
   final String? comment;
 
-  /// Whether this line applies to the host [name], as
-  /// [SSHKnownHosts.hostName] spells it.
+  /// Whether this line names [host] on [port], as `ssh-keygen -F` finds it.
+  ///
+  /// This is the name match alone: unlike [SSHKnownHosts.verify], a line
+  /// without a port does not match a port other than 22 here.
+  bool matches(String host, {int port = 22}) =>
+      _matches(SSHKnownHosts.hostName(host, port: port));
+
   bool _matches(String name) {
+    if (hostPatterns.first.startsWith('|')) {
+      return hostPatterns.length == 1 &&
+          _hashedMatches(hostPatterns.first, name);
+    }
     var matched = false;
     for (final pattern in hostPatterns) {
-      if (pattern.startsWith('|')) {
-        if (_hashedMatches(pattern, name)) matched = true;
-        continue;
-      }
       final negated = pattern.startsWith('!');
       final glob = (negated ? pattern.substring(1) : pattern).toLowerCase();
       if (_globMatches(glob, name)) {
@@ -82,7 +91,8 @@ class SSHKnownHostsEntry {
 /// It reads and writes text only, so it works on every platform; reading and
 /// writing the file is left to the caller. Host names are matched as `ssh`
 /// matches them: lowercased, with `*` and `?` wildcards, `!` negation, hashed
-/// names (`|1|...`), and `[host]:port` for ports other than 22. Lines marked
+/// names (`|1|...`), and `[host]:port` for ports other than 22, falling back
+/// to the bare host as `ssh` does (see [verify]). Lines marked
 /// `@cert-authority` are kept in [entries] but not used by [verify], since
 /// host certificates are not supported. Comments, blank lines, and lines that
 /// cannot be parsed are skipped, as `ssh` skips them.
@@ -109,17 +119,31 @@ class SSHKnownHosts {
     return port == 22 ? name : '[$name]:$port';
   }
 
-  /// What this file says about [hostKey] for [host] on [port].
+  /// What this file says about [hostKey] for [host] on [port], as `ssh`
+  /// decides it.
   ///
   /// [hostKey] is the key blob, as `onVerifyHostKeyBlob` gives it. A
   /// `@revoked` line with this key wins over everything else; then a line
-  /// with this key makes it [SSHKnownHostStatus.known]; then a line with
-  /// another key of the same type makes it [SSHKnownHostStatus.changed].
-  /// Keys of other types do not count, as in `ssh`, so a host recorded only
-  /// with an RSA key is [SSHKnownHostStatus.unknown] for an Ed25519 key.
+  /// with this key makes it [SSHKnownHostStatus.known]; then a line with any
+  /// other key, of whatever type, makes it [SSHKnownHostStatus.changed].
+  ///
+  /// For a port other than 22, lines for `[host]:port` come first. Lines for
+  /// the bare host apply to every port, as in `ssh`: their `@revoked` keys are
+  /// always revoked, and their keys are known when no `[host]:port` line says
+  /// anything about the host.
   SSHKnownHostStatus verify(String host, Uint8List hostKey, {int port = 22}) {
-    final name = hostName(host, port: port);
-    final keyType = SSHHostKey.getType(hostKey);
+    final status = _verify(hostName(host, port: port), hostKey);
+    if (port == 22) return status;
+    final anyPort = _verify(hostName(host), hostKey);
+    if (anyPort == SSHKnownHostStatus.revoked) return anyPort;
+    if (status == SSHKnownHostStatus.unknown &&
+        anyPort == SSHKnownHostStatus.known) {
+      return anyPort;
+    }
+    return status;
+  }
+
+  SSHKnownHostStatus _verify(String name, Uint8List hostKey) {
     var known = false;
     var changed = false;
     for (final entry in entries) {
@@ -133,7 +157,7 @@ class SSHKnownHosts {
       }
       if (sameKey) {
         known = true;
-      } else if (entry.keyType == keyType) {
+      } else {
         changed = true;
       }
     }
@@ -142,11 +166,46 @@ class SSHKnownHosts {
     return SSHKnownHostStatus.unknown;
   }
 
+  /// [algorithms], by default those of [SSHAlgorithms], reordered so the ones
+  /// whose key type is on record for [host] on [port] come first, as `ssh`
+  /// orders them, for [SSHAlgorithms.hostkey].
+  ///
+  /// The server then presents a key [verify] can find, rather than one of
+  /// another type it also has, which [verify] would report as
+  /// [SSHKnownHostStatus.changed]. A host with nothing on record keeps the
+  /// given order.
+  List<SSHHostkeyType> hostKeyAlgorithms(
+    String host, {
+    int port = 22,
+    List<SSHHostkeyType>? algorithms,
+  }) {
+    algorithms ??= const SSHAlgorithms().hostkey;
+    final names = {
+      hostName(host, port: port),
+      if (port != 22) hostName(host),
+    };
+    final recorded = {
+      for (final entry in entries)
+        if (entry.marker == null && names.any(entry._matches)) entry.keyType,
+    };
+    bool isRecorded(SSHHostkeyType algorithm) =>
+        recorded.contains(_keyTypeOf(algorithm));
+    return [
+      ...algorithms.where(isRecorded),
+      ...algorithms.where((algorithm) => !isRecorded(algorithm)),
+    ];
+  }
+
   /// A `known_hosts` line recording [hostKey] for [host] on [port], to append
   /// to the file once the user has accepted the key.
   ///
   /// With [hash], the host name is hashed as `ssh` does with `HashKnownHosts`,
   /// so the file doesn't reveal which hosts it lists.
+  ///
+  /// Throws [ArgumentError] if [host] is empty or has characters that would
+  /// make the line say something else, such as `,` or `*` (which would record
+  /// the key for other hosts), spaces or line breaks, or if [comment] has a
+  /// line break.
   static String line(
     String host,
     Uint8List hostKey, {
@@ -154,6 +213,12 @@ class SSHKnownHosts {
     bool hash = false,
     String? comment,
   }) {
+    if (host.isEmpty || host.contains(_invalidHostCharacters)) {
+      throw ArgumentError.value(host, 'host', 'Not a host name');
+    }
+    if (comment != null && comment.contains(RegExp(r'[\r\n]'))) {
+      throw ArgumentError.value(comment, 'comment', 'Has a line break');
+    }
     final name = hostName(host, port: port);
     final field = hash ? _hash(name, randomBytes(20)) : name;
     final type = SSHHostKey.getType(hostKey);
@@ -190,10 +255,6 @@ class SSHKnownHosts {
       // A blob that ends inside its type.
       return null;
     }
-    // A hashed host stands alone on its line.
-    if (hosts.length > 1 && hosts.any((host) => host.startsWith('|'))) {
-      return null;
-    }
     final comment =
         fields.length > i + 3 ? fields.sublist(i + 3).join(' ') : null;
     return SSHKnownHostsEntry._(
@@ -205,6 +266,16 @@ class SSHKnownHosts {
     );
   }
 }
+
+/// Characters `ssh` will not record a host name with, and those that separate
+/// fields or patterns in a line.
+final _invalidHostCharacters = RegExp(r'''[\s\x00-\x1f\x7f,!@?*#\[\]|'"\\]''');
+
+/// The key type a `known_hosts` line records for keys of [algorithm].
+String _keyTypeOf(SSHHostkeyType algorithm) => switch (algorithm) {
+      SSHHostkeyType.rsaSha256 || SSHHostkeyType.rsaSha512 => 'ssh-rsa',
+      _ => algorithm.name,
+    };
 
 /// `|1|base64(salt)|base64(HMAC-SHA1(salt, name))`, as `ssh` hashes names.
 String _hash(String name, Uint8List salt) {
