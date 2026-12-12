@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Fixed the host key check accepting a server signature made with a different algorithm from the one negotiated, such as SHA-1 `ssh-rsa` after `rsa-sha2-512`, or an ECDSA key on a different curve from the one its type names. A host key of another type than negotiated now fails with `SSHHostkeyError`. [#278](https://github.com/vicajilau/dartssh2/pull/278)
 - Added host certificates: with a `@cert-authority` line, `SSHKnownHosts` asks the server for its OpenSSH host certificate and trusts it if that authority signed it for the host, as `ssh` does. [#277](https://github.com/vicajilau/dartssh2/pull/277)
 - Added `SSHKnownHosts`, to check a server's host key against an OpenSSH `known_hosts` file as `ssh` does, and add or replace keys in it, hashed or not. [#276](https://github.com/vicajilau/dartssh2/pull/276)
 - Added `SSHClient.preferredAuthMethods`, to choose which authentication methods are tried and in what order, and `maxPasswordAttempts` and `maxKeyboardInteractiveAttempts`, to ask again after a rejected password or keyboard-interactive answer on the same connection. The limits default to 1, so nothing changes unless set. [#251](https://github.com/vicajilau/dartssh2/pull/251) [#275](https://github.com/vicajilau/dartssh2/pull/275)

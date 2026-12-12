@@ -12,6 +12,17 @@ import 'package:test/test.dart';
 
 Uint8List _blob(String base64Text) => base64.decode(base64Text);
 
+/// What the authority signed in [cert]: all but the signature, its last field.
+Uint8List _signedPart(String cert) {
+  final blob = _blob(cert);
+  final signature = OpenSSHCertificate.parse(blob).signature;
+  return Uint8List.sublistView(blob, 0, blob.length - 4 - signature.length);
+}
+
+/// A blob that holds only the type name [type].
+Uint8List _typeOnly(String type) =>
+    (SSHMessageWriter()..writeUtf8(type)).takeBytes();
+
 /// [cert] with the byte at [index] flipped.
 Uint8List _tampered(String cert, int index) => _blob(cert)..[index] ^= 0x01;
 
@@ -146,6 +157,38 @@ void main() {
         isFalse,
       );
     });
+
+    test('checks the key type when asked to', () {
+      final cert = OpenSSHCertificate.parse(_blob(_validCert));
+      final ca = _blob(_ca);
+      final signed = _signedPart(_validCert);
+      expect(
+        verifySSHSignature(ca, cert.signature, signed, keyType: 'ssh-ed25519'),
+        isTrue,
+      );
+      expect(
+        verifySSHSignature(ca, cert.signature, signed, keyType: 'ssh-rsa'),
+        isFalse,
+      );
+    });
+
+    test('is false for blobs that end inside a field', () {
+      final cert = OpenSSHCertificate.parse(_blob(_validCert));
+      final ca = _blob(_ca);
+      final signed = _signedPart(_validCert);
+      for (final key in [
+        _typeOnly('ssh-ed25519'),
+        _typeOnly('ssh-rsa'),
+        _typeOnly('ecdsa-sha2-nistp256'),
+        Uint8List.sublistView(ca, 0, ca.length - 1),
+      ]) {
+        expect(verifySSHSignature(key, cert.signature, signed), isFalse);
+      }
+      expect(
+        verifySSHSignature(ca, _typeOnly('ssh-ed25519'), signed),
+        isFalse,
+      );
+    });
   });
 
   group('the transport', () {
@@ -227,7 +270,8 @@ void main() {
       }
 
       expect((await rekeyWith(_validCert)).isClosed, isFalse);
-      // Another certificate for the same key, as OpenSSH refuses too.
+      // Another certificate for the same key: the callbacks approved only the
+      // first.
       final changed = await rekeyWith(_criticalCert);
       expect(changed.isClosed, isTrue);
       await expectLater(changed.done, throwsA(isA<SSHHostkeyError>()));
@@ -369,6 +413,30 @@ void main() {
       ]) {
         expect(file.verify('example.com', blob), SSHKnownHostStatus.unknown);
       }
+    });
+
+    test('is unknown when the authority\'s key cannot be read', () {
+      // A certificate that names, as its authority, a key cut after its type,
+      // and a line that trusts that key.
+      final key = _typeOnly('ssh-ed25519');
+      final cert = OpenSSHCertificate.parse(_blob(_validCert));
+      final signed = _signedPart(_validCert);
+      final prefix = Uint8List.sublistView(
+        signed,
+        0,
+        signed.length - 4 - cert.signatureKey.length,
+      );
+      final blob = (SSHMessageWriter()
+            ..writeBytes(prefix)
+            ..writeString(key)
+            ..writeString(cert.signature))
+          .takeBytes();
+      expect(
+        SSHKnownHosts.parse(
+          '@cert-authority example.com ssh-ed25519 ${base64.encode(key)}',
+        ).verify('example.com', blob),
+        SSHKnownHostStatus.unknown,
+      );
     });
   });
 

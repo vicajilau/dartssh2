@@ -324,8 +324,10 @@ either side, no second one is sent and the future tracks the one in flight.
 
 As of 4.0.0 the host key is compared against the one already accepted for the
 connection, and a server that presents a different one has the connection
-terminated with `SSHHostkeyError`, as OpenSSH does. `onVerifyHostKey` is
-consulted once per connection, not once per exchange.
+terminated with `SSHHostkeyError`. `onVerifyHostKey` is consulted once per
+connection, not once per exchange, so a rekey has to keep the key it approved.
+OpenSSH, which checks every exchange's host key against `known_hosts`, would
+accept another key there that `known_hosts` already trusts.
 
 ### Configure handshake and authentication timeouts
 

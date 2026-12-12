@@ -198,7 +198,8 @@ const certificateHostKeyAlgorithms = {
 };
 
 /// Whether [signature] is [key]'s signature of [data], both blobs in SSH wire
-/// format, and, if [signatureType] is given, made with that algorithm.
+/// format, and, if given, [key] is of [keyType] and [signature] made with
+/// [signatureType].
 ///
 /// False for keys and signatures that cannot be read or are of a type this
 /// library doesn't verify, certificates among them.
@@ -206,13 +207,14 @@ bool verifySSHSignature(
   Uint8List key,
   Uint8List signature,
   Uint8List data, {
+  String? keyType,
   String? signatureType,
 }) {
   try {
-    final keyType = SSHHostKey.getType(key);
     final type = SSHSignature.getType(signature);
+    if (keyType != null && SSHHostKey.getType(key) != keyType) return false;
     if (signatureType != null && type != signatureType) return false;
-    switch (keyType) {
+    switch (SSHHostKey.getType(key)) {
       case SSHEd25519PublicKey.type:
         return SSHEd25519PublicKey.decode(key)
             .verify(data, SSHEd25519Signature.decode(signature));
@@ -223,14 +225,17 @@ bool verifySSHSignature(
       case 'ecdsa-sha2-nistp384':
       case 'ecdsa-sha2-nistp521':
         // An ECDSA signature names its curve as the key does.
-        if (type != keyType) return false;
+        if (type != SSHHostKey.getType(key)) return false;
         return SSHEcdsaPublicKey.decode(key)
             .verify(data, SSHEcdsaSignature.decode(signature));
       default:
         return false;
     }
   } on Exception {
-    // The decoders throw Exception, FormatException and SSHError.
+    // The decoders throw Exception and FormatException.
+    return false;
+  } on SSHError {
+    // A blob that ends inside a field.
     return false;
   } on ArgumentError {
     // A blob too short to hold a type, or a point not on the curve.

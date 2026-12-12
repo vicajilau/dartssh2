@@ -66,6 +66,41 @@ void main() {
       await _expectServerHostKey('ssh_host_rsa_key.pub', blob!);
     });
 
+    // OpenSSH's own signatures, checked with the algorithm negotiated, on
+    // the first exchange and again on a rekey.
+    for (final (algorithm, keyFile) in [
+      (SSHHostkeyType.ed25519, 'ssh_host_ed25519_key.pub'),
+      (SSHHostkeyType.rsaSha512, 'ssh_host_rsa_key.pub'),
+      (SSHHostkeyType.rsaSha256, 'ssh_host_rsa_key.pub'),
+      (SSHHostkeyType.ecdsa256, 'ssh_host_ecdsa_key.pub'),
+    ]) {
+      test('takes the server\'s ${algorithm.name} signature', () async {
+        String? type;
+        Uint8List? blob;
+        final client = SSHClient(
+          await SSHSocket.connect(localSshdHost, localSshdPort),
+          username: localSshdUser,
+          onPasswordRequest: () => localSshdPassword,
+          algorithms: SSHAlgorithms(hostkey: [algorithm]),
+          onVerifyHostKeyBlob: (t, _, b) {
+            type = t;
+            blob = b;
+            return true;
+          },
+        );
+        await client.authenticated;
+        await client.rekey();
+        expect(
+          String.fromCharCodes(await client.run('echo after')).trim(),
+          'after',
+        );
+        client.close();
+
+        expect(type, algorithm.name);
+        await _expectServerHostKey(keyFile, blob!);
+      });
+    }
+
     test('returning false aborts the connection', () async {
       final client = SSHClient(
         await SSHSocket.connect(localSshdHost, localSshdPort),
