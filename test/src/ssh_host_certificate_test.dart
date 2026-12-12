@@ -4,6 +4,9 @@ import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:dartssh2/src/hostkey/hostkey_certificate.dart';
+import 'package:dartssh2/src/kex/kex_x25519.dart';
+import 'package:dartssh2/src/message/msg_kex_ecdh.dart';
+import 'package:dartssh2/src/ssh_message.dart';
 import 'package:dartssh2/src/ssh_transport.dart';
 import 'package:test/test.dart';
 
@@ -189,6 +192,45 @@ void main() {
       // A plain key where a certificate should be.
       expect(
           verify(SSHHostkeyType.ed25519Cert, _hostEd25519, ed25519), isFalse);
+    });
+
+    test('a rekey must present the same certificate', () async {
+      Future<SSHTransport> rekeyWith(String second) async {
+        final transport = SSHTransport(
+          _NullSocket(),
+          disableHostkeyVerification: true,
+        );
+        final hooks = transportTestHooks(transport)
+          ..remoteVersion = 'SSH-2.0-test'
+          ..localKexInit = Uint8List.fromList([20, 1, 2, 3])
+          ..remoteKexInit = Uint8List.fromList([20, 4, 5, 6])
+          ..kexType = SSHKexType.x25519
+          ..hostkeyType = SSHHostkeyType.ed25519Cert
+          ..clientCipherType = SSHCipherType.aes128gcm
+          ..kexInProgress = false;
+        Uint8List reply(String cert) {
+          hooks.kex = SSHKexX25519();
+          return (SSHMessageWriter()
+                ..writeUint8(SSH_Message_KexECDH_Reply.messageId)
+                ..writeString(_blob(cert))
+                ..writeString(SSHKexX25519().publicKey)
+                // Never checked: disableHostkeyVerification is true.
+                ..writeString(Uint8List(4)))
+              .takeBytes();
+        }
+
+        await hooks.handleMessageKexReply(reply(_validCert));
+        expect(hooks.hostkeyVerified, isTrue);
+        transport.done.ignore();
+        await hooks.handleMessageKexReply(reply(second));
+        return transport;
+      }
+
+      expect((await rekeyWith(_validCert)).isClosed, isFalse);
+      // Another certificate for the same key, as OpenSSH refuses too.
+      final changed = await rekeyWith(_criticalCert);
+      expect(changed.isClosed, isTrue);
+      await expectLater(changed.done, throwsA(isA<SSHHostkeyError>()));
     });
 
     test('fingerprints the key a certificate certifies', () {

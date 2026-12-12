@@ -271,7 +271,9 @@ class SSHTransport {
   /// when the transport is acting as a server.
   var _hostkeyVerified = false;
 
-  /// Fingerprint of the host key verified during the first key exchange.
+  /// Fingerprint of the host key verified during the first key exchange: of
+  /// the whole blob, so for a certificate a rekey must present the same
+  /// certificate, as in OpenSSH, not only one for the same key.
   ///
   /// Kept so that a later rekey can detect the host key silently changing to
   /// a different one, which OpenSSH treats as an error: [_hostkeyVerified]
@@ -1984,6 +1986,7 @@ class SSHTransport {
 
     // As OpenSSH does, a certificate's fingerprint is its key's.
     final fingerprint = hostkeyFingerprint(_plainHostKey(hostkey));
+    final blobFingerprint = hostkeyFingerprint(hostkey);
 
     if (_hostkeyVerified) {
       // The signature above is re-checked on every rekey, but that only
@@ -1993,13 +1996,13 @@ class SSHTransport {
       final verifiedFingerprint = _verifiedHostkeyFingerprint;
       if (verifiedFingerprint == null ||
           _verifiedHostkeyType != _hostkeyType ||
-          !constantTimeEquals(verifiedFingerprint, fingerprint)) {
+          !constantTimeEquals(verifiedFingerprint, blobFingerprint)) {
         closeWithError(
           SSHHostkeyError(
             'Host key changed during rekey: was $_verifiedHostkeyType '
             '${utf8.decode(verifiedFingerprint ?? Uint8List(0), allowMalformed: true)}, '
             'now $_hostkeyType '
-            '${utf8.decode(fingerprint, allowMalformed: true)}',
+            '${utf8.decode(blobFingerprint, allowMalformed: true)}',
           ),
         );
         return;
@@ -2034,7 +2037,7 @@ class SSHTransport {
     }
 
     _hostkeyVerified = true;
-    _verifiedHostkeyFingerprint = fingerprint;
+    _verifiedHostkeyFingerprint = blobFingerprint;
     _verifiedHostkeyType = _hostkeyType;
     _sendNewKeys();
     _applyLocalKeys();

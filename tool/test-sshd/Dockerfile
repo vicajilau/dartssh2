@@ -27,3 +27,7 @@ RUN ssh-keygen -q -t ed25519 -N '' -C 'dartssh2 test host CA' -f /tmp/host_ca \
     done \
     && mv /tmp/host_ca.pub /etc/ssh/host_ca.pub \
     && rm /tmp/host_ca
+
+EXPOSE 2222
+
+CMD ["/usr/sbin/sshd", "-D", "-e"]
