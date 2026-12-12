@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Added `SSHKnownHosts`, to check a server's host key against an OpenSSH `known_hosts` file and add new keys to it, hashed or not, in the format `ssh` reads. [#276](https://github.com/vicajilau/dartssh2/pull/276)
 - Added `SSHClient.preferredAuthMethods`, to choose which authentication methods are tried and in what order, and `maxPasswordAttempts` and `maxKeyboardInteractiveAttempts`, to ask again after a rejected password or keyboard-interactive answer on the same connection. The limits default to 1, so nothing changes unless set. [#251](https://github.com/vicajilau/dartssh2/pull/251) [#275](https://github.com/vicajilau/dartssh2/pull/275)
 - Added a weekly CI run on `main`, so a Dart release that breaks the build shows up that week rather than on the next pull request, and removed the unused `build_runner` dev dependency. [#274](https://github.com/vicajilau/dartssh2/pull/274)
 - Added `SSHClient.onVerifyHostKeyBlob`, which is also given the host key blob, so a client can store the key itself on first contact rather than only its fingerprint. `onVerifyHostKey` is unchanged; setting both throws `ArgumentError`. [#270](https://github.com/vicajilau/dartssh2/pull/270) [#272](https://github.com/vicajilau/dartssh2/pull/272)
