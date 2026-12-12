@@ -140,6 +140,15 @@ void main() {
       );
     });
 
+    test('refuses a blob whose certificate type is not valid UTF-8', () {
+      final notUtf8 = Uint8List.fromList([0, 0, 0, 2, 0xff, 0xfe, 1, 2, 3]);
+
+      expect(
+        () => SSHCertificateIdentity(_key('id_ed25519'), notUtf8),
+        throwsA(isA<SSHKeyDecodeError>()),
+      );
+    });
+
     test('refuses a certificate for a different key', () {
       expect(
         () => SSHCertificateIdentity.fromText(

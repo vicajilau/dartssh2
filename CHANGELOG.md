@@ -1,8 +1,8 @@
 ## Unreleased
 
 - Added `SSHClient.onVerifyHostKeyBlob`, which is also given the host key blob, so a client can store the key itself on first contact rather than only its fingerprint. `onVerifyHostKey` is unchanged; setting both throws `ArgumentError`. [#270](https://github.com/vicajilau/dartssh2/pull/270) [#272](https://github.com/vicajilau/dartssh2/pull/272)
-- Added `SSHCertificateIdentity`, which signs in with an OpenSSH user certificate (`ssh-ed25519-cert-v01@openssh.com`, `ecdsa-sha2-nistp*-cert-v01@openssh.com` and `rsa-sha2-256-cert-v01@openssh.com`). It checks that the certificate is a user certificate for its key.
-- The test OpenSSH server trusts a test user CA, and turns off per-source penalties so tests that fail authentication on purpose don't lock out the ones after them.
+- Added `SSHCertificateIdentity`, to sign in with an OpenSSH user certificate (Ed25519, ECDSA or RSA) on servers that trust a certificate authority rather than each key. It checks that the certificate is a user certificate for that key. [#271](https://github.com/vicajilau/dartssh2/pull/271) [#273](https://github.com/vicajilau/dartssh2/pull/273)
+- The test OpenSSH server trusts a test user CA, and no longer applies per-source penalties, which locked out tests after a deliberately refused sign-in. [#271](https://github.com/vicajilau/dartssh2/pull/271) [#273](https://github.com/vicajilau/dartssh2/pull/273)
 
 ## [4.3.0] - 2026-12-04
 
