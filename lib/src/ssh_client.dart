@@ -462,7 +462,9 @@ class SSHClient {
 
   final _authMethodsLeft = Queue<SSHAuthMethod>();
 
-  final _preferredAuthMethods = <SSHAuthMethod>[];
+  /// [preferredAuthMethods], or the default order, narrowed to the methods
+  /// that have something to offer: the order the client actually follows.
+  final _effectiveAuthMethods = <SSHAuthMethod>[];
 
   final _exhaustedAuthMethods = <SSHAuthMethod>{};
 
@@ -1268,7 +1270,7 @@ class SSHClient {
     }
 
     final continuableMethods = selectContinuableAuthMethods(
-      preferredMethods: _preferredAuthMethods,
+      preferredMethods: _effectiveAuthMethods,
       serverMethods: message.methodsLeft,
       availableMethods: _availableAuthMethods,
       onNote: printDebug,
@@ -1680,10 +1682,10 @@ class SSHClient {
     final available = _availableAuthMethods;
     for (final method in preference) {
       if (method == SSHAuthMethod.none || available.contains(method)) {
-        _preferredAuthMethods.add(method);
+        _effectiveAuthMethods.add(method);
       }
     }
-    _authMethodsLeft.addAll(_preferredAuthMethods);
+    _authMethodsLeft.addAll(_effectiveAuthMethods);
 
     _tryNextAuthMethod();
   }

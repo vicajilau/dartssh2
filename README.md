@@ -491,6 +491,7 @@ the SSH tunnel.
 ### Choose the authentication order, and retry a mistyped password
 
 ```dart
+var passwordPrompts = 0;
 final client = SSHClient(
   socket,
   username: '<username>',
@@ -501,7 +502,9 @@ final client = SSHClient(
   ],
   // Ask again after a rejected password, up to three times, as ssh(1) does.
   maxPasswordAttempts: 3,
-  onPasswordRequest: () => promptForPassword(),
+  // A call after the first means the last password was rejected, unless the
+  // server accepted it as one factor of several and wants another.
+  onPasswordRequest: () => promptForPassword(retry: passwordPrompts++ > 0),
   onUserInfoRequest: (request) => promptForResponses(request),
 );
 ```
@@ -515,10 +518,14 @@ methods the server accepts before sending any credentials.
 `maxPasswordAttempts` and `maxKeyboardInteractiveAttempts` default to 1. Above
 that, `onPasswordRequest` is called again after a rejected password, on the
 same connection, and a rejected keyboard-interactive conversation starts a new
-one. Returning `null` from either callback gives up on that method at once. The
-limits apply per authentication factor, so a partial success starts the count
-again. The server may still close the connection sooner (OpenSSH's
-`MaxAuthTries`).
+one. Neither callback is told whether it is a retry, so count the calls to
+`onPasswordRequest`, as above, to tell the user their last password was
+rejected. (Counting calls to `onUserInfoRequest` counts prompt rounds, not
+conversations, since one conversation can have several.) Returning
+`null` from either callback gives up on that method at once. The limits apply
+per authentication factor, so a partial success starts the count again. The
+server may still close the connection sooner (OpenSSH's `MaxAuthTries`), and
+with `authTimeout` set, the time the user spends retyping counts towards it.
 
 ### Authenticate with public keys
 ```dart
