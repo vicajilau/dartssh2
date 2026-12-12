@@ -1,4 +1,4 @@
-## Unreleased
+## [4.4.0] - 2026-12-12
 
 - Documented how to check host keys in common setups: through a jump server, without a user to ask, and in a Flutter or web app, with a new `example/known_hosts.dart`. [#279](https://github.com/vicajilau/dartssh2/pull/279)
 - Fixed the host key check accepting a server signature made with a different algorithm from the one negotiated, such as SHA-1 `ssh-rsa` after `rsa-sha2-512`, or an ECDSA key on a different curve from the one its type names. A host key of another type than negotiated now fails with `SSHHostkeyError`. [#278](https://github.com/vicajilau/dartssh2/pull/278)
@@ -8,7 +8,7 @@
 - Added a weekly CI run on `main`, so a Dart release that breaks the build shows up that week rather than on the next pull request, and removed the unused `build_runner` dev dependency. [#274](https://github.com/vicajilau/dartssh2/pull/274)
 - Added `SSHClient.onVerifyHostKeyBlob`, which is also given the host key blob, so a client can store the key itself on first contact rather than only its fingerprint. `onVerifyHostKey` is unchanged; setting both throws `ArgumentError`. [#270](https://github.com/vicajilau/dartssh2/pull/270) [#272](https://github.com/vicajilau/dartssh2/pull/272)
 - Added `SSHCertificateIdentity`, to sign in with an OpenSSH user certificate (Ed25519, ECDSA or RSA) on servers that trust a certificate authority rather than each key. It checks that the certificate is a user certificate for that key. [#271](https://github.com/vicajilau/dartssh2/pull/271) [#273](https://github.com/vicajilau/dartssh2/pull/273)
-- The test OpenSSH server trusts a test user CA, and no longer applies per-source penalties, which locked out tests after a deliberately refused sign-in. [#271](https://github.com/vicajilau/dartssh2/pull/271) [#273](https://github.com/vicajilau/dartssh2/pull/273)
+- Changed the test OpenSSH server to trust a test user CA and to stop applying per-source penalties, which locked out tests after a deliberately refused sign-in. [#271](https://github.com/vicajilau/dartssh2/pull/271) [#273](https://github.com/vicajilau/dartssh2/pull/273)
 
 ## [4.3.0] - 2026-12-04
 
