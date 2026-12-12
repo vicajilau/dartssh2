@@ -180,6 +180,12 @@ class SSHClient {
   /// trusted certificate store.
   final SSHHostkeyVerifyHandler? onVerifyHostKey;
 
+  /// Like [onVerifyHostKey], and also given the host key blob in SSH wire
+  /// format, so a client can store the key itself (for example as a
+  /// `known_hosts` entry) on first contact. Set at most one of the two;
+  /// setting both throws [ArgumentError].
+  final SSHHostkeyBlobVerifyHandler? onVerifyHostKeyBlob;
+
   /// List of identities (key pairs or external signers) to use for
   /// authentication. Set this field to enable authentication with public key.
   final List<SSHIdentity>? identities;
@@ -289,6 +295,7 @@ class SSHClient {
     this.printTrace,
     this.algorithms = const SSHAlgorithms(),
     this.onVerifyHostKey,
+    this.onVerifyHostKeyBlob,
     this.identities,
     this.hostbasedIdentities,
     this.hostName,
@@ -307,6 +314,11 @@ class SSHClient {
     this.pipelineChannelRequests = false,
     String ident = 'DartSSH_2.0',
   }) : ident = _validateIdent(ident) {
+    if (onVerifyHostKey != null && onVerifyHostKeyBlob != null) {
+      throw ArgumentError(
+        'Set onVerifyHostKey or onVerifyHostKeyBlob, not both',
+      );
+    }
     _transport = SSHTransport(
       socket,
       isServer: false,
@@ -314,6 +326,7 @@ class SSHClient {
       printTrace: printTrace,
       algorithms: algorithms,
       onVerifyHostKey: onVerifyHostKey,
+      onVerifyHostKeyBlob: onVerifyHostKeyBlob,
       onReady: _handleTransportReady,
       onMessage: _handlePacket,
       disableHostkeyVerification: disableHostkeyVerification,

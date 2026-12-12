@@ -48,6 +48,15 @@ typedef SSHHostkeyVerifyHandler = FutureOr<bool> Function(
   Uint8List fingerprint,
 );
 
+/// Like [SSHHostkeyVerifyHandler], and also given [hostKey], the host key
+/// blob in SSH wire format (as in `known_hosts`, base64-decoded), so a client
+/// can store the key itself on first contact rather than only its fingerprint.
+typedef SSHHostkeyBlobVerifyHandler = FutureOr<bool> Function(
+  String type,
+  Uint8List fingerprint,
+  Uint8List hostKey,
+);
+
 typedef SSHTransportReadyHandler = void Function();
 
 typedef SSHPacketHandler = void Function(Uint8List payload);
@@ -97,6 +106,10 @@ class SSHTransport {
   /// hostkey is valid, false to reject key and disconnect.
   final SSHHostkeyVerifyHandler? onVerifyHostKey;
 
+  /// Like [onVerifyHostKey], and also given the host key blob. At most one of
+  /// the two may be set.
+  final SSHHostkeyBlobVerifyHandler? onVerifyHostKeyBlob;
+
   /// Function called when the transport is ready to send data.
   final SSHTransportReadyHandler? onReady;
 
@@ -145,11 +158,13 @@ class SSHTransport {
     this.printTrace,
     this.algorithms = const SSHAlgorithms(),
     this.onVerifyHostKey,
+    this.onVerifyHostKeyBlob,
     this.onReady,
     this.onPacket,
     this.onMessage,
     this.disableHostkeyVerification = false,
-  }) : assert(onPacket == null || onMessage == null) {
+  })  : assert(onPacket == null || onMessage == null),
+        assert(onVerifyHostKey == null || onVerifyHostKeyBlob == null) {
     _initSocket();
     _startHandshake();
   }
@@ -1948,9 +1963,19 @@ class SSHTransport {
     // callback here has already been mistaken for a hung key exchange, so
     // bracket it in the debug log rather than leaving a silent gap.
     printDebug?.call('SSHTransport.onVerifyHostKey');
-    final userVerified = onVerifyHostKey != null
-        ? await Future.value(onVerifyHostKey!(_hostkeyType!.name, fingerprint))
-        : true;
+    final userVerified = onVerifyHostKeyBlob != null
+        ? await Future.value(
+            onVerifyHostKeyBlob!(
+              _hostkeyType!.name,
+              fingerprint,
+              Uint8List.fromList(hostkey),
+            ),
+          )
+        : onVerifyHostKey != null
+            ? await Future.value(
+                onVerifyHostKey!(_hostkeyType!.name, fingerprint),
+              )
+            : true;
     printDebug?.call('SSHTransport.onVerifyHostKey = $userVerified');
 
     if (!userVerified) {
