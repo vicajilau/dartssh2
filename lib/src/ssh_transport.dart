@@ -4,8 +4,6 @@ import 'dart:math' show max;
 import 'dart:typed_data';
 
 import 'package:dartssh2/src/hostkey/hostkey_certificate.dart';
-import 'package:dartssh2/src/hostkey/hostkey_ecdsa.dart';
-import 'package:dartssh2/src/hostkey/hostkey_rsa.dart';
 import 'package:dartssh2/src/kex/kex_dh.dart';
 import 'package:dartssh2/src/kex/kex_mlkem768x25519.dart';
 import 'package:dartssh2/src/kex/kex_nist.dart';
@@ -24,7 +22,6 @@ import 'package:dartssh2/src/utils/hostkey_fingerprint.dart';
 import 'package:dartssh2/src/ssh_kex_utils.dart';
 import 'package:dartssh2/src/ssh_packet.dart';
 import 'package:dartssh2/src/utils/int.dart';
-import 'package:dartssh2/src/hostkey/hostkey_ed25519.dart';
 import 'package:dartssh2/src/utils/list.dart';
 import 'package:dartssh2/src/utils/openssh_chacha20_poly1305.dart';
 import 'package:dartssh2/src/utils/windows_aes_gcm.dart';
@@ -1464,45 +1461,25 @@ class SSHTransport {
             signatureType: certificate.signature,
           );
     }
-    switch (_hostkeyType) {
-      case SSHHostkeyType.ed25519:
-        final publicKey = SSHEd25519PublicKey.decode(keyBytes);
-        final signature = SSHEd25519Signature.decode(signatureBytes);
-        return publicKey.verify(exchangeHash, signature);
-      case SSHHostkeyType.rsaSha1:
-      case SSHHostkeyType.rsaSha256:
-      case SSHHostkeyType.rsaSha512:
-        final publicKey = SSHRsaPublicKey.decode(keyBytes);
-        final signature = SSHRsaSignature.decode(signatureBytes);
-        // Signed with the algorithm negotiated, as OpenSSH's ssh_rsa_verify
-        // requires: otherwise a server could sign with SHA-1 (ssh-rsa) after
-        // negotiating rsa-sha2-512.
-        if (signature.type != _hostkeyType!.name) return false;
-        return publicKey.verify(exchangeHash, signature);
-      case SSHHostkeyType.ecdsa256:
-      case SSHHostkeyType.ecdsa384:
-      case SSHHostkeyType.ecdsa521:
-        final SSHEcdsaPublicKey publicKey;
-        try {
-          publicKey = SSHEcdsaPublicKey.decode(keyBytes);
-        } on FormatException {
-          // A curve that is not the key type's.
-          return false;
-        }
-        final signature = SSHEcdsaSignature.decode(signatureBytes);
-        // The key, and so its curve, and the signature are of the type
-        // negotiated, as OpenSSH's kex_verify_host_key and ssh_ecdsa_verify
-        // require.
-        if (publicKey.type != _hostkeyType!.name ||
-            signature.type != _hostkeyType!.name) {
-          return false;
-        }
-        return publicKey.verify(exchangeHash, signature);
-      case null:
-        throw StateError('No hostkey type negotiated');
-      default:
-        throw UnimplementedError('Unsupported hostkey type: $_hostkeyType');
+    final hostkeyType = _hostkeyType;
+    if (hostkeyType == null) throw StateError('No hostkey type negotiated');
+    final algorithm = _plainHostKeyAlgorithms[hostkeyType];
+    if (algorithm == null) {
+      throw UnimplementedError('Unsupported hostkey type: $hostkeyType');
     }
+    // A key of the type the algorithm takes, on the curve its type names, and
+    // a signature made with the algorithm, as OpenSSH's kex_verify_host_key,
+    // ssh_ecdsa_deserialize_public and ssh_rsa_verify require: otherwise a
+    // server could, say, sign with SHA-1 (ssh-rsa) after negotiating
+    // rsa-sha2-512. Anything else, a key that cannot be read among it, fails
+    // like a bad signature.
+    return verifySSHSignature(
+      keyBytes,
+      signatureBytes,
+      exchangeHash,
+      keyType: algorithm.type,
+      signatureType: algorithm.signature,
+    );
   }
 
   /// Sends the KEXINIT message to negotiate algorithms with the remote peer.
@@ -2375,3 +2352,24 @@ class SSHTransportTestHooks {
   Uint8List nonceForSequence(Uint8List iv, int sequence) =>
       _transport._nonceForSequence(iv, sequence);
 }
+
+/// The key type each plain host key algorithm takes, and the signature
+/// algorithm the key signs with.
+const _plainHostKeyAlgorithms = {
+  SSHHostkeyType.ed25519: (type: 'ssh-ed25519', signature: 'ssh-ed25519'),
+  SSHHostkeyType.rsaSha1: (type: 'ssh-rsa', signature: 'ssh-rsa'),
+  SSHHostkeyType.rsaSha256: (type: 'ssh-rsa', signature: 'rsa-sha2-256'),
+  SSHHostkeyType.rsaSha512: (type: 'ssh-rsa', signature: 'rsa-sha2-512'),
+  SSHHostkeyType.ecdsa256: (
+    type: 'ecdsa-sha2-nistp256',
+    signature: 'ecdsa-sha2-nistp256',
+  ),
+  SSHHostkeyType.ecdsa384: (
+    type: 'ecdsa-sha2-nistp384',
+    signature: 'ecdsa-sha2-nistp384',
+  ),
+  SSHHostkeyType.ecdsa521: (
+    type: 'ecdsa-sha2-nistp521',
+    signature: 'ecdsa-sha2-nistp521',
+  ),
+};

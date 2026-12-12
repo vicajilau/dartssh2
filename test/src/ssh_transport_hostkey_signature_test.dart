@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:dartssh2/src/hostkey/hostkey_certificate.dart';
 import 'package:dartssh2/src/hostkey/hostkey_ecdsa.dart';
 import 'package:dartssh2/src/hostkey/hostkey_rsa.dart';
 import 'package:dartssh2/src/ssh_message.dart';
@@ -138,11 +139,74 @@ void main() {
       );
     });
 
+    test('verifySSHSignature refuses a signature that names another curve', () {
+      // As the authority's signature of a certificate, where no algorithm was
+      // negotiated.
+      final key = p384.toPublicKey().encode();
+      expect(
+        verifySSHSignature(key, p384Signature.encode(), exchangeHash),
+        isTrue,
+      );
+      expect(
+        verifySSHSignature(key, lyingSignature, exchangeHash),
+        isFalse,
+      );
+    });
+
     test('a key whose curve is not its type\'s cannot be read', () {
       expect(
         () => SSHEcdsaPublicKey.decode(lyingKey),
         throwsFormatException,
       );
+    });
+  });
+
+  // Failing as a bad signature, so the connection ends with SSHHostkeyError.
+  group('a key of another type than negotiated', () {
+    final rsa = SSHKeyPair.fromPem(_rsaPrivate).single;
+    final p256 = SSHKeyPair.fromPem(_p256Private).single;
+    final rsaKey = rsa.toPublicKey().encode();
+    final p256Key = p256.toPublicKey().encode();
+
+    test('is refused', () {
+      expect(
+        verify(SSHHostkeyType.ed25519, rsaKey, rsa.sign(exchangeHash).encode()),
+        isFalse,
+      );
+      expect(
+        verify(
+          SSHHostkeyType.rsaSha256,
+          p256Key,
+          p256.sign(exchangeHash).encode(),
+        ),
+        isFalse,
+      );
+      // Even with a signature of the type negotiated.
+      expect(
+        verify(
+          SSHHostkeyType.ecdsa256,
+          rsaKey,
+          p256.sign(exchangeHash).encode(),
+        ),
+        isFalse,
+      );
+    });
+
+    test('is refused when it cannot be read', () {
+      final signature = rsa.sign(exchangeHash).encode();
+      expect(
+        verify(SSHHostkeyType.rsaSha256, Uint8List(2), signature),
+        isFalse,
+      );
+      expect(
+        verify(
+          SSHHostkeyType.rsaSha256,
+          (SSHMessageWriter()..writeUtf8('ssh-rsa')).takeBytes(),
+          signature,
+        ),
+        isFalse,
+      );
+      expect(verify(SSHHostkeyType.rsaSha256, rsaKey, Uint8List(0)), isFalse);
     });
   });
 }
