@@ -20,9 +20,17 @@ echo "Waiting for sshd on 127.0.0.1:${PORT}..."
 for _ in $(seq 1 60); do
   if (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") 2>/dev/null; then
     exec 3<&- 3>&-
+    # Docker's port proxy accepts connections even after the container has
+    # exited, so make sure sshd is still running before calling it up.
+    sleep 1
+    if [ "$(docker inspect -f '{{.State.Running}}' "$NAME")" != "true" ]; then
+      echo "sshd exited:" >&2
+      docker logs "$NAME" >&2 || true
+      exit 1
+    fi
     echo "sshd is up. Algorithms it offers:"
     docker exec "$NAME" /usr/sbin/sshd -T -f /etc/ssh/sshd_config \
-      | grep -iE '^(kexalgorithms|ciphers|macs) '
+      | grep -iE '^(kexalgorithms|ciphers|macs|hostkeyalgorithms) '
     exit 0
   fi
   sleep 1
