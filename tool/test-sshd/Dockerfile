@@ -16,6 +16,14 @@ COPY sshd_config /etc/ssh/sshd_config
 # The user CA for the certificate tests (test/fixtures/ssh-cert).
 COPY user_ca.pub /etc/ssh/user_ca.pub
 
-EXPOSE 2222
-
-CMD ["/usr/sbin/sshd", "-D", "-e"]
+# Host certificates for the host keys generated above, for the names the
+# tests connect to, signed by a host CA made here: its private half never
+# leaves this step, and the tests read /etc/ssh/host_ca.pub from the container
+# (test/src/integration/openssh_host_certificate_test.dart).
+RUN ssh-keygen -q -t ed25519 -N '' -C 'dartssh2 test host CA' -f /tmp/host_ca \
+    && for key in ed25519 rsa ecdsa; do \
+        ssh-keygen -q -s /tmp/host_ca -h -I dartssh2-test-host \
+            -n 127.0.0.1,localhost "/etc/ssh/ssh_host_${key}_key.pub"; \
+    done \
+    && mv /tmp/host_ca.pub /etc/ssh/host_ca.pub \
+    && rm /tmp/host_ca

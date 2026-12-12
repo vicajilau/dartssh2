@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' show max;
 import 'dart:typed_data';
 
+import 'package:dartssh2/src/hostkey/hostkey_certificate.dart';
 import 'package:dartssh2/src/hostkey/hostkey_ecdsa.dart';
 import 'package:dartssh2/src/hostkey/hostkey_rsa.dart';
 import 'package:dartssh2/src/kex/kex_dh.dart';
@@ -45,7 +46,11 @@ typedef SSHPrintHandler = void Function(String?);
 /// algorithm, not the key type `ssh-rsa`; read that from the key itself with
 /// [SSHHostKey.getType].
 /// [fingerprint] OpenSSH-style SHA256 fingerprint of the host key,
-/// UTF-8 encoded as `SHA256:<base64>`.
+/// UTF-8 encoded as `SHA256:<base64>`. For a host certificate (an algorithm
+/// such as `ssh-ed25519-cert-v01@openssh.com`, only negotiated when asked
+/// for), it is the fingerprint of the key it certifies, as in OpenSSH; the
+/// certificate authority's signature has been checked, but whether to trust
+/// the authority is for this callback to decide.
 typedef SSHHostkeyVerifyHandler = FutureOr<bool> Function(
   String type,
   Uint8List fingerprint,
@@ -56,6 +61,8 @@ typedef SSHHostkeyVerifyHandler = FutureOr<bool> Function(
 /// can store the key itself on first contact rather than only its fingerprint.
 /// [type] is the negotiated algorithm, as for [SSHHostkeyVerifyHandler]; the
 /// key type a `known_hosts` entry records is `SSHHostKey.getType(hostKey)`.
+/// For a host certificate, [hostKey] is the certificate, which
+/// `SSHKnownHosts.verify` checks against `@cert-authority` lines.
 typedef SSHHostkeyBlobVerifyHandler = FutureOr<bool> Function(
   String type,
   Uint8List fingerprint,
@@ -1414,12 +1421,45 @@ class SSHTransport {
     return writer.takeBytes();
   }
 
+  /// [hostkey], or the key it certifies if it is a certificate.
+  Uint8List _plainHostKey(Uint8List hostkey) {
+    if (!certificateHostKeyAlgorithms.containsKey(_hostkeyType)) {
+      return hostkey;
+    }
+    try {
+      return OpenSSHCertificate.parse(hostkey).publicKey;
+    } on FormatException {
+      // Only reached with disableHostkeyVerification.
+      return hostkey;
+    }
+  }
+
   /// Verifies the server's public host key signature against the computed exchange hash.
   bool _verifyHostkey({
     required Uint8List keyBytes,
     required Uint8List signatureBytes,
     required Uint8List exchangeHash,
   }) {
+    final certificate = certificateHostKeyAlgorithms[_hostkeyType];
+    if (certificate != null) {
+      // A certificate whose authority's signature holds, of the type the
+      // algorithm takes, and the server's signature by the key it certifies.
+      // Whether to trust the authority is for onVerifyHostKey to decide.
+      final OpenSSHCertificate cert;
+      try {
+        cert = OpenSSHCertificate.parse(keyBytes);
+      } on FormatException {
+        return false;
+      }
+      return cert.type == certificate.type &&
+          cert.signatureIsValid &&
+          verifySSHSignature(
+            cert.publicKey,
+            signatureBytes,
+            exchangeHash,
+            signatureType: certificate.signature,
+          );
+    }
     switch (_hostkeyType) {
       case SSHHostkeyType.ed25519:
         final publicKey = SSHEd25519PublicKey.decode(keyBytes);
@@ -1942,7 +1982,8 @@ class SSHTransport {
     _sessionId ??= exchangeHash;
     _sharedSecret = sharedSecret;
 
-    final fingerprint = hostkeyFingerprint(hostkey);
+    // As OpenSSH does, a certificate's fingerprint is its key's.
+    final fingerprint = hostkeyFingerprint(_plainHostKey(hostkey));
 
     if (_hostkeyVerified) {
       // The signature above is re-checked on every rekey, but that only
@@ -2168,6 +2209,20 @@ class SSHTransportTestHooks {
   set kexType(SSHKexType? value) => _transport._kexType = value;
 
   set hostkeyType(SSHHostkeyType? value) => _transport._hostkeyType = value;
+
+  bool verifyHostkey({
+    required Uint8List keyBytes,
+    required Uint8List signatureBytes,
+    required Uint8List exchangeHash,
+  }) =>
+      _transport._verifyHostkey(
+        keyBytes: keyBytes,
+        signatureBytes: signatureBytes,
+        exchangeHash: exchangeHash,
+      );
+
+  Uint8List plainHostKey(Uint8List hostkey) =>
+      _transport._plainHostKey(hostkey);
 
   set clientCipherType(SSHCipherType? value) =>
       _transport._clientCipherType = value;
