@@ -24,7 +24,8 @@ SSH and SFTP client written in pure Dart, aiming to be feature-rich as well as e
 
 -  **Pure Dart**: Runs on the Dart VM, Flutter and the web. Browser support is checked in CI against a real OpenSSH server, see [Web support](#web-support).
 -  **SSH Session**: Executing commands, spawning shells, setting environment variables, pseudo terminals, etc.
--  **Authentication**: Supports password, in-memory private keys (`SSHKeyPair`), external asynchronous identities (`SSHIdentity` for Secure Enclave, YubiKey/FIDO2, smart cards, OS agents), RFC 4252 §7.8 public-key probing, RFC 4252 §9 hostbased authentication, and keyboard-interactive authentication.
+-  **Authentication**: Supports password, in-memory private keys (`SSHKeyPair`), OpenSSH user certificates (`SSHCertificateIdentity`), external asynchronous identities (`SSHIdentity` for Secure Enclave, YubiKey/FIDO2, smart cards, OS agents), RFC 4252 §7.8 public-key probing, RFC 4252 §9 hostbased authentication, and keyboard-interactive authentication.
+-  **Host key verification**: Checks the server's host key against an OpenSSH `known_hosts` file as `ssh` does (`SSHKnownHosts`), including hashed names, `@revoked` keys and host certificates trusted through `@cert-authority` lines, or through your own callback. See [Verify the host key](#verify-the-host-key).
 -  **Forwarding**: Supports local forwarding, remote forwarding, and dynamic forwarding (SOCKS5 CONNECT).
 -  **SFTP**: Supports all operations defined in [SFTPv3 protocol](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02) including upload, download, list, link, remove, rename, etc.
 -  **Non-blocking Key Exchange**: Automatically offloads heavy key exchange calculations (X25519, NIST Curves, DH) to background isolates on supported VM platforms, preventing the main UI thread from freezing during connection.
@@ -211,6 +212,17 @@ host key algorithm that was negotiated, such as `rsa-sha2-512`, not the key
 type a `known_hosts` line records, which for the same RSA key is `ssh-rsa`, as
 `SSHHostKey.getType` reads from the blob.
 
+Without a user to ask, as in a service or a CI job, return `false` for
+`unknown` too, as `ssh` does with `StrictHostKeyChecking yes`, and add the
+server's key to the file beforehand. [example/known_hosts.dart](https://github.com/vicajilau/dartssh2/blob/main/example/known_hosts.dart)
+does both: it asks on a terminal, as `ssh` does, and refuses otherwise.
+
+In a Flutter app or in a browser there is no `~/.ssh/known_hosts`, but
+`SSHKnownHosts` doesn't need a file: `parse` takes any text and `line` returns
+one, so keep the lines wherever the app keeps its data, and parse them again
+after adding one. The host to pass is always the SSH server's name, also in a
+browser, where the connection goes through a proxy.
+
 #### Host certificates
 
 A server with an OpenSSH host certificate can be trusted through the
@@ -224,8 +236,10 @@ certificate authority that signed it, rather than key by key, with a
 With such a line, `hostKeyAlgorithms` puts the host certificate algorithms
 first, so the server presents its certificate, and `verify` returns `known`
 for a certificate that authority signed for the host: a host certificate,
-valid now, with the host among its principals. The example above needs no
-other change. A certificate the authority didn't sign, or that isn't valid for
+valid now, with the host among its principals. The host is the name passed to
+`verify`, so connecting by IP address or by an alias works only if the
+certificate names that too, as with `ssh`. The example above needs no other
+change. A certificate the authority didn't sign, or that isn't valid for
 the host, is looked up by the key it certifies, as `ssh` does, and `line`
 records that key.
 
@@ -324,8 +338,9 @@ either side, no second one is sent and the future tracks the one in flight.
 
 As of 4.0.0 the host key is compared against the one already accepted for the
 connection, and a server that presents a different one has the connection
-terminated with `SSHHostkeyError`. `onVerifyHostKey` is consulted once per
-connection, not once per exchange, so a rekey has to keep the key it approved.
+terminated with `SSHHostkeyError`. `onVerifyHostKey` and
+`onVerifyHostKeyBlob` are consulted once per connection, not once per
+exchange, so a rekey has to keep the key they approved.
 OpenSSH, which checks every exchange's host key against `known_hosts`, would
 accept another key there that `known_hosts` already trusts.
 
@@ -728,18 +743,28 @@ void main() async {
 
 ### Connect through a jump server
 
+As with `ssh -J`, the connection to the target goes through the jump server,
+but each server proves who it is on its own: check the target's host key
+under the target's name, not the jump server's.
+
 ```dart
 void main() async {
   final jumpServer = SSHClient(
     await SSHSocket.connect('<jump server>', 22),
     username: '...',
     onPasswordRequest: () => '...',
+    onVerifyHostKeyBlob: (_, __, hostKey) =>
+        knownHosts.verify('<jump server>', hostKey) ==
+        SSHKnownHostStatus.known,
   );
 
   final client = SSHClient(
     await jumpServer.forwardLocal('<target server>', 22),
     username: '...',
     onPasswordRequest: () => '...',
+    onVerifyHostKeyBlob: (_, __, hostKey) =>
+        knownHosts.verify('<target server>', hostKey) ==
+        SSHKnownHostStatus.known,
   );
 
   print(utf8.decode(await client.run('hostname'))); // -> hostname of  <target server>
@@ -947,6 +972,7 @@ void main() async {
 - [example/execute.dart](https://github.com/vicajilau/dartssh2/blob/main/example/execute.dart)
 - [example/forward_local.dart](https://github.com/vicajilau/dartssh2/blob/main/example/forward_local.dart)
 - [example/forward_remote.dart](https://github.com/vicajilau/dartssh2/blob/main/example/forward_remote.dart)
+- [example/known_hosts.dart](https://github.com/vicajilau/dartssh2/blob/main/example/known_hosts.dart)
 - [example/pubkey.dart](https://github.com/vicajilau/dartssh2/blob/main/example/pubkey.dart)
 - [example/shell.dart](https://github.com/vicajilau/dartssh2/blob/main/example/shell.dart)
 - [example/ssh_jump.dart](https://github.com/vicajilau/dartssh2/blob/main/example/ssh_jump.dart)
