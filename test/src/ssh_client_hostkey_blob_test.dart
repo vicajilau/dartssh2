@@ -17,6 +17,17 @@ void main() {
         throwsArgumentError,
       );
     });
+
+    test('SSHTransport refuses both callbacks too, in release builds', () {
+      expect(
+        () => SSHTransport(
+          _IdleSocket(),
+          onVerifyHostKey: (_, __) => true,
+          onVerifyHostKeyBlob: (_, __, ___) => true,
+        ),
+        throwsArgumentError,
+      );
+    });
   });
 }
 

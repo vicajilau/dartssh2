@@ -157,14 +157,21 @@ already trust end to end.
 To store the key itself on first contact (as a `known_hosts` entry, say),
 rather than only its fingerprint, pass `onVerifyHostKeyBlob` instead. It is
 also given the host key blob in SSH wire format, which is what `known_hosts`
-holds base64-encoded. Set one of the two handlers, not both:
+holds base64-encoded. Set one of the two handlers, not both.
+
+`type` is the host key algorithm that was negotiated, such as `rsa-sha2-512`,
+not the key type a `known_hosts` entry records, which for the same RSA key is
+`ssh-rsa`. Read that one from the blob with `SSHHostKey.getType`:
 
 ```dart
 onVerifyHostKeyBlob: (type, fingerprint, hostKey) async {
-  final known = await knownHosts.lookup('localhost', type);
+  final keyType = SSHHostKey.getType(hostKey); // e.g. ssh-rsa, ssh-ed25519
+  final known = await knownHosts.lookup('localhost', keyType);
   if (known == null) {
-    if (!await promptUserToTrust(type, utf8.decode(fingerprint))) return false;
-    await knownHosts.add('localhost', type, base64.encode(hostKey));
+    if (!await promptUserToTrust(keyType, utf8.decode(fingerprint))) {
+      return false;
+    }
+    await knownHosts.add('localhost', keyType, base64.encode(hostKey));
     return true;
   }
   return known == base64.encode(hostKey);

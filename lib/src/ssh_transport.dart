@@ -40,7 +40,10 @@ import '../dartssh2.dart';
 typedef SSHPrintHandler = void Function(String?);
 
 /// Function called when host key is received.
-/// [type] is the type of the host key, For example 'ssh-rsa',
+/// [type] is the host key algorithm that was negotiated, for example
+/// `ssh-ed25519` or `rsa-sha2-512`. For an RSA key it names the signature
+/// algorithm, not the key type `ssh-rsa`; read that from the key itself with
+/// [SSHHostKey.getType].
 /// [fingerprint] OpenSSH-style SHA256 fingerprint of the host key,
 /// UTF-8 encoded as `SHA256:<base64>`.
 typedef SSHHostkeyVerifyHandler = FutureOr<bool> Function(
@@ -51,6 +54,8 @@ typedef SSHHostkeyVerifyHandler = FutureOr<bool> Function(
 /// Like [SSHHostkeyVerifyHandler], and also given [hostKey], the host key
 /// blob in SSH wire format (as in `known_hosts`, base64-decoded), so a client
 /// can store the key itself on first contact rather than only its fingerprint.
+/// [type] is the negotiated algorithm, as for [SSHHostkeyVerifyHandler]; the
+/// key type a `known_hosts` entry records is `SSHHostKey.getType(hostKey)`.
 typedef SSHHostkeyBlobVerifyHandler = FutureOr<bool> Function(
   String type,
   Uint8List fingerprint,
@@ -163,8 +168,12 @@ class SSHTransport {
     this.onPacket,
     this.onMessage,
     this.disableHostkeyVerification = false,
-  })  : assert(onPacket == null || onMessage == null),
-        assert(onVerifyHostKey == null || onVerifyHostKeyBlob == null) {
+  }) : assert(onPacket == null || onMessage == null) {
+    if (onVerifyHostKey != null && onVerifyHostKeyBlob != null) {
+      throw ArgumentError(
+        'Set onVerifyHostKey or onVerifyHostKeyBlob, not both',
+      );
+    }
     _initSocket();
     _startHandshake();
   }
