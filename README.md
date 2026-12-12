@@ -209,8 +209,31 @@ Pass `port:` to each of them, `removeHost` too, for a server that is not on
 port 22; lines for the bare host also apply there, as in `ssh`. `type` is the
 host key algorithm that was negotiated, such as `rsa-sha2-512`, not the key
 type a `known_hosts` line records, which for the same RSA key is `ssh-rsa`, as
-`SSHHostKey.getType` reads from the blob. Host certificates
-(`@cert-authority` lines) are not supported yet.
+`SSHHostKey.getType` reads from the blob.
+
+#### Host certificates
+
+A server with an OpenSSH host certificate can be trusted through the
+certificate authority that signed it, rather than key by key, with a
+`@cert-authority` line, as `ssh` reads it:
+
+```
+@cert-authority *.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...
+```
+
+With such a line, `hostKeyAlgorithms` puts the host certificate algorithms
+first, so the server presents its certificate, and `verify` returns `known`
+for a certificate that authority signed for the host: a host certificate,
+valid now, with the host among its principals. The example above needs no
+other change. A certificate the authority didn't sign, or that isn't valid for
+the host, is looked up by the key it certifies, as `ssh` does, and `line`
+records that key.
+
+Certificate algorithms (`SSHHostkeyType.ed25519Cert` and the like) are not in
+the default `SSHAlgorithms`, so a server presents a certificate only when
+asked. For a certificate, `onVerifyHostKey` and `onVerifyHostKeyBlob` are
+given the fingerprint of the key it certifies, as `ssh` shows it, and
+`onVerifyHostKeyBlob` the certificate itself.
 
 > `disableHostkeyVerification: true` is a separate and stronger opt-out: it
 > skips the signature check as well. Do not use it outside of local testing.
@@ -942,6 +965,9 @@ void main() async {
 - `rsa-sha2-[256|512]`
 - `ecdsa-sha2-nistp[256|384|521]`
 - `ssh-ed25519`
+- OpenSSH host certificates: `ssh-ed25519-cert-v01@openssh.com`,
+  `rsa-sha2-[256|512]-cert-v01@openssh.com`,
+  `ecdsa-sha2-nistp[256|384|521]-cert-v01@openssh.com`
 
 **Key exchange**: 
 - `mlkem768x25519-sha256` (post-quantum hybrid)
@@ -996,6 +1022,11 @@ no choice:
 - `aes[128|192|256]-cbc`, vulnerable to the plaintext recovery of CVE-2008-5161.
 - `hmac-md5`.
 - The truncated `hmac-sha2-[256|512]-96` variants.
+
+Host certificate algorithms are left out too, for another reason: they are
+only useful with a certificate authority to trust, so `SSHKnownHosts`
+asks for them when a `@cert-authority` line names the host (see
+[Host certificates](#host-certificates)).
 
 > Removed from the defaults in 4.0.0. A server that offers nothing but these
 > was reachable before and is not any more, so if you talk to an older router,

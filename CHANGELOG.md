@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Added host certificates: with a `@cert-authority` line, `SSHKnownHosts` asks the server for its OpenSSH host certificate and trusts it if that authority signed it for the host, as `ssh` does. [#277](https://github.com/vicajilau/dartssh2/pull/277)
 - Added `SSHKnownHosts`, to check a server's host key against an OpenSSH `known_hosts` file as `ssh` does, and add or replace keys in it, hashed or not. [#276](https://github.com/vicajilau/dartssh2/pull/276)
 - Added `SSHClient.preferredAuthMethods`, to choose which authentication methods are tried and in what order, and `maxPasswordAttempts` and `maxKeyboardInteractiveAttempts`, to ask again after a rejected password or keyboard-interactive answer on the same connection. The limits default to 1, so nothing changes unless set. [#251](https://github.com/vicajilau/dartssh2/pull/251) [#275](https://github.com/vicajilau/dartssh2/pull/275)
 - Added a weekly CI run on `main`, so a Dart release that breaks the build shows up that week rather than on the next pull request, and removed the unused `build_runner` dev dependency. [#274](https://github.com/vicajilau/dartssh2/pull/274)

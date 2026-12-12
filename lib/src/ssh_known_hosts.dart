@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dartssh2/src/algorithm/ssh_hostkey_type.dart';
+import 'package:dartssh2/src/hostkey/hostkey_certificate.dart';
 import 'package:dartssh2/src/ssh_algorithm.dart';
 import 'package:dartssh2/src/ssh_errors.dart';
 import 'package:dartssh2/src/ssh_hostkey.dart';
@@ -15,7 +16,8 @@ import 'package:pointycastle/export.dart';
 /// revoked, and their keys known when the `[host]:port` lines have nothing,
 /// but their other keys don't make a key [changed].
 enum SSHKnownHostStatus {
-  /// A line for the host has this key.
+  /// A line for the host has this key, or, for a host certificate, a
+  /// `@cert-authority` line has the authority that signed it for the host.
   known,
 
   /// Lines for the host have other keys, but none has this one: the key has
@@ -97,12 +99,12 @@ class SSHKnownHostsEntry {
 ///
 /// It reads and writes text only, so it works on every platform; reading and
 /// writing the file is left to the caller. Host names are matched as `ssh`
-/// matches them: with A to Z lowercased, with `*` and `?` wildcards, `!` negation, hashed
-/// names (`|1|...`), and `[host]:port` for ports other than 22, falling back
-/// to the bare host as `ssh` does (see [verify]). Lines marked
-/// `@cert-authority` are kept in [entries] but not used by [verify], since
-/// host certificates are not supported. Comments, blank lines, and lines that
-/// cannot be parsed are skipped, as `ssh` skips them.
+/// matches them: with A to Z lowercased, with `*` and `?` wildcards, `!`
+/// negation, hashed names (`|1|...`), and `[host]:port` for ports other than
+/// 22, falling back to the bare host as `ssh` does (see [verify]).
+/// `@cert-authority` lines name the certificate authorities whose host
+/// certificates [verify] accepts. Comments, blank lines, and lines that cannot
+/// be parsed are skipped, as `ssh` skips them.
 class SSHKnownHosts {
   SSHKnownHosts._(this.entries);
 
@@ -140,7 +142,56 @@ class SSHKnownHosts {
   /// the bare host apply to every port, as in `ssh`: their `@revoked` keys are
   /// always revoked, and their keys are known when no `[host]:port` line says
   /// anything about the host.
+  ///
+  /// A host certificate is [SSHKnownHostStatus.known] if a `@cert-authority`
+  /// line for the host has the authority that signed it, and it is valid for
+  /// the host as `ssh` checks it: a host certificate, valid now, with no
+  /// critical options, signed with an algorithm `ssh` accepts from an
+  /// authority, and with [host] among its principals, which may have `*` and
+  /// `?` wildcards. It is [SSHKnownHostStatus.revoked] if a `@revoked` line
+  /// has its key or its authority. Otherwise, as in `ssh`, the key it
+  /// certifies is looked up as a plain key.
   SSHKnownHostStatus verify(String host, Uint8List hostKey, {int port = 22}) {
+    final certificate = _certificateIn(hostKey);
+    if (certificate == null) return _verifyKey(host, hostKey, port);
+
+    final names = [
+      hostName(host, port: port),
+      if (port != 22) hostName(host),
+    ];
+    for (final name in names) {
+      if (_isRevoked(name, certificate.publicKey) ||
+          _isRevoked(name, certificate.signatureKey)) {
+        return SSHKnownHostStatus.revoked;
+      }
+    }
+    if (names.any((name) => _trustsAuthority(name, certificate)) &&
+        _isValidHostCertificate(certificate, host)) {
+      return SSHKnownHostStatus.known;
+    }
+    return _verifyKey(host, certificate.publicKey, port);
+  }
+
+  /// The certificate [hostKey] is, or null if it is a plain key or a
+  /// certificate this library can't read, which no line can have.
+  static OpenSSHCertificate? _certificateIn(Uint8List hostKey) {
+    try {
+      if (!OpenSSHCertificate.isCertificate(SSHHostKey.getType(hostKey))) {
+        return null;
+      }
+      return OpenSSHCertificate.parse(hostKey);
+    } on FormatException {
+      return null;
+    } on ArgumentError {
+      // Too short to hold a type.
+      return null;
+    } on SSHError {
+      // Ends inside its type.
+      return null;
+    }
+  }
+
+  SSHKnownHostStatus _verifyKey(String host, Uint8List hostKey, int port) {
     final status = _verify(hostName(host, port: port), hostKey);
     if (port == 22) return status;
     final anyPort = _verify(hostName(host), hostKey);
@@ -151,6 +202,21 @@ class SSHKnownHosts {
     }
     return status;
   }
+
+  bool _isRevoked(String name, Uint8List key) => entries.any(
+        (entry) =>
+            entry.marker == '@revoked' &&
+            entry._matches(name) &&
+            _equal(entry.hostKey, key),
+      );
+
+  bool _trustsAuthority(String name, OpenSSHCertificate certificate) =>
+      entries.any(
+        (entry) =>
+            entry.marker == '@cert-authority' &&
+            entry._matches(name) &&
+            _equal(entry.hostKey, certificate.signatureKey),
+      );
 
   SSHKnownHostStatus _verify(String name, Uint8List hostKey) {
     var known = false;
@@ -183,12 +249,33 @@ class SSHKnownHosts {
   /// another type it also has, which [verify] would report as
   /// [SSHKnownHostStatus.changed]. A host with nothing on record keeps the
   /// given order.
+  ///
+  /// When a `@cert-authority` line names the host, the host certificate
+  /// algorithms for [algorithms] come first, as `ssh` puts them, so a server
+  /// with a host certificate presents it. They are not among the defaults of
+  /// [SSHAlgorithms], so this is how a client asks for one.
   List<SSHHostkeyType> hostKeyAlgorithms(
     String host, {
     int port = 22,
     List<SSHHostkeyType>? algorithms,
   }) {
     algorithms ??= const SSHAlgorithms().hostkey;
+    final names = [
+      hostName(host, port: port),
+      if (port != 22) hostName(host),
+    ];
+    final hasAuthority = entries.any(
+      (entry) => entry.marker == '@cert-authority' && names.any(entry._matches),
+    );
+    final certificates = hasAuthority
+        ? {
+            for (final algorithm in algorithms)
+              if (certificateHostKeyAlgorithms.containsKey(algorithm))
+                algorithm
+              else if (_certificateFor[algorithm] case final certificate?)
+                certificate,
+          }
+        : const <SSHHostkeyType>{};
     var recorded = _recordedKeyTypes(hostName(host, port: port));
     // As in verify, the bare host only counts when the port says nothing.
     if (recorded.isEmpty && port != 22) {
@@ -196,9 +283,11 @@ class SSHKnownHosts {
     }
     bool isRecorded(SSHHostkeyType algorithm) =>
         recorded.contains(_keyTypeOf(algorithm));
+    final rest = algorithms.where((a) => !certificates.contains(a));
     return [
-      ...algorithms.where(isRecorded),
-      ...algorithms.where((algorithm) => !isRecorded(algorithm)),
+      ...certificates,
+      ...rest.where(isRecorded),
+      ...rest.where((algorithm) => !isRecorded(algorithm)),
     ];
   }
 
@@ -228,6 +317,9 @@ class SSHKnownHosts {
   /// A `known_hosts` line recording [hostKey] for [host] on [port], to append
   /// to the file once the user has accepted the key.
   ///
+  /// For a certificate, the line records the key it certifies, as `ssh` does
+  /// when it asks about a certificate no `@cert-authority` line vouches for.
+  ///
   /// With [hash], the host name is hashed as `ssh` does with `HashKnownHosts`,
   /// so the file doesn't reveal which hosts it lists.
   ///
@@ -248,6 +340,7 @@ class SSHKnownHosts {
     if (comment != null && comment.contains(RegExp(r'[\r\n]'))) {
       throw ArgumentError.value(comment, 'comment', 'Has a line break');
     }
+    hostKey = _certificateIn(hostKey)?.publicKey ?? hostKey;
     final name = hostName(host, port: port);
     final field = hash ? _hash(name, randomBytes(20)) : name;
     final type = SSHHostKey.getType(hostKey);
@@ -300,11 +393,61 @@ class SSHKnownHosts {
 /// fields or patterns in a line.
 final _invalidHostCharacters = RegExp(r'''[\s\x00-\x1f\x7f,!@?*#\[\]|'"\\]''');
 
-/// The key type a `known_hosts` line records for keys of [algorithm].
+/// The key type a `known_hosts` line records for keys of [algorithm], or
+/// for the keys its certificates certify.
 String _keyTypeOf(SSHHostkeyType algorithm) => switch (algorithm) {
-      SSHHostkeyType.rsaSha256 || SSHHostkeyType.rsaSha512 => 'ssh-rsa',
+      SSHHostkeyType.rsaSha256 ||
+      SSHHostkeyType.rsaSha512 ||
+      SSHHostkeyType.rsaSha256Cert ||
+      SSHHostkeyType.rsaSha512Cert =>
+        'ssh-rsa',
+      SSHHostkeyType.ed25519Cert => 'ssh-ed25519',
+      SSHHostkeyType.ecdsa256Cert => 'ecdsa-sha2-nistp256',
+      SSHHostkeyType.ecdsa384Cert => 'ecdsa-sha2-nistp384',
+      SSHHostkeyType.ecdsa521Cert => 'ecdsa-sha2-nistp521',
       _ => algorithm.name,
     };
+
+/// The host certificate algorithm for each plain one.
+const _certificateFor = {
+  SSHHostkeyType.ed25519: SSHHostkeyType.ed25519Cert,
+  SSHHostkeyType.rsaSha512: SSHHostkeyType.rsaSha512Cert,
+  SSHHostkeyType.rsaSha256: SSHHostkeyType.rsaSha256Cert,
+  SSHHostkeyType.ecdsa256: SSHHostkeyType.ecdsa256Cert,
+  SSHHostkeyType.ecdsa384: SSHHostkeyType.ecdsa384Cert,
+  SSHHostkeyType.ecdsa521: SSHHostkeyType.ecdsa521Cert,
+};
+
+/// The algorithms `ssh` accepts a certificate authority's signature in by
+/// default (`CASignatureAlgorithms`), of those this library verifies: not
+/// `ssh-rsa`, which signs with SHA-1.
+const _certificateSignatureAlgorithms = {
+  'ssh-ed25519',
+  'ecdsa-sha2-nistp256',
+  'ecdsa-sha2-nistp384',
+  'ecdsa-sha2-nistp521',
+  'rsa-sha2-512',
+  'rsa-sha2-256',
+};
+
+/// Whether [certificate] is valid for [host], as `ssh` checks a host
+/// certificate (`sshkey_cert_check_host`), and its authority signed it.
+bool _isValidHostCertificate(OpenSSHCertificate certificate, String host) {
+  if (certificate.certificateType != OpenSSHCertificate.host ||
+      !certificate.isValidAt(DateTime.now()) ||
+      certificate.criticalOptions.isNotEmpty ||
+      !_certificateSignatureAlgorithms
+          .contains(certificate.signatureAlgorithm) ||
+      !certificate.signatureIsValid) {
+    return false;
+  }
+  // The name ssh connects to, lowercased, against each principal as a
+  // pattern, without lowercasing it. ssh refuses a certificate with no
+  // principals, which here matches no name.
+  final name = _lowercase(host);
+  return certificate.principals
+      .any((principal) => _globMatches(principal, name));
+}
 
 /// [text] with A to Z lowercased and nothing else, as `ssh` lowercases host
 /// names: [String.toLowerCase] would also map other letters, some of them,
