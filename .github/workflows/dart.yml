@@ -7,6 +7,13 @@ on:
   pull_request:
     branches:
       - main
+  # CI runs on the stable SDK with --fatal-infos, so a Dart release that
+  # deprecates something this package uses fails every pull request at once,
+  # as 3.13.2 and 3.14 did. A weekly run on main reports it the week it lands
+  # rather than on the next pull request.
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
 
 # This workflow only reads the repository: it checks out, analyzes, tests, and
 # uploads coverage with a token of its own. The Codecov token comes from
