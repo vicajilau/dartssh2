@@ -463,7 +463,8 @@ class SSHClient {
   final _authMethodsLeft = Queue<SSHAuthMethod>();
 
   /// [preferredAuthMethods], or the default order, narrowed to the methods
-  /// that have something to offer: the order the client actually follows.
+  /// that have something to offer, plus `none` wherever it is listed: the
+  /// order the client actually follows.
   final _effectiveAuthMethods = <SSHAuthMethod>[];
 
   final _exhaustedAuthMethods = <SSHAuthMethod>{};
