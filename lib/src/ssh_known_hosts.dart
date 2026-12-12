@@ -54,7 +54,9 @@ class SSHKnownHostsEntry {
   /// The comment at the end of the line, if any.
   final String? comment;
 
-  /// Whether this line names [host] on [port], as `ssh-keygen -F` finds it.
+  /// Whether this line names [host] on [port]: the lines `ssh-keygen -F`
+  /// finds, except that [host] is lowercased first, as `ssh` does, for
+  /// hashed names too.
   ///
   /// This is the name match alone: unlike [SSHKnownHosts.verify], a line
   /// without a port does not match a port other than 22 here.
@@ -102,7 +104,8 @@ class SSHKnownHosts {
   /// Parses the contents of a `known_hosts` file.
   factory SSHKnownHosts.parse(String text) {
     final entries = <SSHKnownHostsEntry>[];
-    for (final line in const LineSplitter().convert(text)) {
+    // Lines end at \n, as ssh reads them; trimming drops the \r of \r\n.
+    for (final line in text.split('\n')) {
       final entry = _parseLine(line);
       if (entry != null) entries.add(entry);
     }
@@ -180,20 +183,40 @@ class SSHKnownHosts {
     List<SSHHostkeyType>? algorithms,
   }) {
     algorithms ??= const SSHAlgorithms().hostkey;
-    final names = {
-      hostName(host, port: port),
-      if (port != 22) hostName(host),
-    };
-    final recorded = {
-      for (final entry in entries)
-        if (entry.marker == null && names.any(entry._matches)) entry.keyType,
-    };
+    var recorded = _recordedKeyTypes(hostName(host, port: port));
+    // As in verify, the bare host only counts when the port says nothing.
+    if (recorded.isEmpty && port != 22) {
+      recorded = _recordedKeyTypes(hostName(host));
+    }
     bool isRecorded(SSHHostkeyType algorithm) =>
         recorded.contains(_keyTypeOf(algorithm));
     return [
       ...algorithms.where(isRecorded),
       ...algorithms.where((algorithm) => !isRecorded(algorithm)),
     ];
+  }
+
+  Set<String> _recordedKeyTypes(String name) => {
+        for (final entry in entries)
+          if (entry.marker == null && entry._matches(name)) entry.keyType,
+      };
+
+  /// [text], a `known_hosts` file, without the lines for [host] on [port], as
+  /// `ssh-keygen -R` removes them: to record a new key for a host whose key
+  /// has changed, remove the old lines and then append [line].
+  ///
+  /// A line goes whole, even if it also names other hosts, and so does a
+  /// wildcard line that matches the host. `@revoked` and `@cert-authority`
+  /// lines, comments, and everything else are kept as they are, including
+  /// lines that cannot be read, where `ssh-keygen -R` refuses the whole file.
+  /// As with `ssh-keygen -R`, lines for the bare host stay when [port] is not
+  /// 22.
+  static String removeHost(String text, String host, {int port = 22}) {
+    final name = hostName(host, port: port);
+    return text.split('\n').where((line) {
+      final entry = _parseLine(line);
+      return entry == null || entry.marker != null || !entry._matches(name);
+    }).join('\n');
   }
 
   /// A `known_hosts` line recording [hostKey] for [host] on [port], to append
@@ -290,6 +313,8 @@ bool _hashedMatches(String pattern, String name) {
   if (parts.length != 4 || parts[1] != '1') return false;
   try {
     final salt = base64.decode(parts[2]);
+    // ssh only reads a 20-byte salt, as long as a SHA-1 digest.
+    if (salt.length != 20) return false;
     final expected = base64.decode(parts[3]);
     final hmac = HMac(SHA1Digest(), 64)..init(KeyParameter(salt));
     final actual = hmac.process(Uint8List.fromList(utf8.encode(name)));

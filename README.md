@@ -163,7 +163,8 @@ holds base64-encoded. Set one of the two handlers, not both.
 can share `~/.ssh/known_hosts` with `ssh`, and decides as `ssh` does:
 
 ```dart
-final file = File('${Platform.environment['HOME']}/.ssh/known_hosts');
+final home = Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+final file = File('$home/.ssh/known_hosts');
 final knownHosts = SSHKnownHosts.parse(
   await file.exists() ? await file.readAsString() : '',
 );
@@ -199,7 +200,10 @@ final client = SSHClient(
 
 `changed` means the host has other keys on record but not this one, of any
 type. Without `hostKeyAlgorithms`, a server with keys of several types may
-present one of a type that isn't on record, and be reported as `changed`.
+present one of a type that isn't on record, and be reported as `changed`. If
+the user confirms that the key really changed, `SSHKnownHosts.removeHost`
+drops the old lines from the file's text, as `ssh-keygen -R` does, before the
+new one is appended.
 
 Pass `port:` to all three for a server that is not on port 22; lines for the
 bare host also apply there, as in `ssh`. `type` is the host key algorithm

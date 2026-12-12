@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:dartssh2/src/ssh_message.dart';
+import 'package:pointycastle/export.dart';
 import 'package:test/test.dart';
 
 /// A host key blob of [type] whose key bytes are all [fill].
@@ -131,6 +132,31 @@ example.com ssh-ed25519 ${_b64(ed25519)}
       expect(file.verify('example.com', ed25519), SSHKnownHostStatus.known);
     });
 
+    test('a hashed host needs a 20-byte salt, as in ssh', () {
+      // ssh-keygen -F finds none of these but the one with a 20-byte salt.
+      String hashed(int saltLength) {
+        final salt = Uint8List(saltLength)..fillRange(0, saltLength, 7);
+        final hmac = HMac(SHA1Digest(), 64)..init(KeyParameter(salt));
+        final digest = hmac.process(utf8.encode('example.com'));
+        return '|1|${base64.encode(salt)}|${base64.encode(digest)}';
+      }
+
+      for (final (length, status) in [
+        (20, SSHKnownHostStatus.known),
+        (16, SSHKnownHostStatus.unknown),
+        (32, SSHKnownHostStatus.unknown),
+      ]) {
+        final file = SSHKnownHosts.parse(
+          '${hashed(length)} ssh-ed25519 ${_b64(ed25519)}',
+        );
+        expect(
+          file.verify('example.com', ed25519),
+          status,
+          reason: '$length',
+        );
+      }
+    });
+
     test('a hashed host only matches on its own', () {
       final hashed = SSHKnownHosts.line('example.com', ed25519, hash: true)
           .split(' ')
@@ -198,6 +224,14 @@ example.com ssh-ed25519 ${_b64(ed25519)}
       expect(entry.keyType, 'ssh-ed25519');
       expect(entry.hostKey, key);
       expect(entry.comment, 'a comment');
+    });
+
+    test('ends lines at \\n only, as ssh does', () {
+      // ssh-keygen -F finds b.com here but not a.com: a lone \r is not a
+      // line break.
+      final line = 'ssh-ed25519 ${_b64(key)}';
+      final file = SSHKnownHosts.parse('b.com $line\ra.com $line\r\n');
+      expect(file.entries.single.hostPatterns, ['b.com']);
     });
 
     test('skips comments, blank lines and lines it cannot read', () {
@@ -339,12 +373,83 @@ example.com ssh-rsa ${_b64(rsa)}
       );
     });
 
+    test('counts the bare host only when the port says nothing', () {
+      // As verify does: an Ed25519 key would be changed for this port.
+      final file = SSHKnownHosts.parse('''
+[example.com]:2022 ssh-rsa ${_b64(rsa)}
+example.com ssh-ed25519 ${_b64(ed25519)}
+''');
+      expect(
+        file.hostKeyAlgorithms('example.com', port: 2022).first,
+        SSHHostkeyType.rsaSha512,
+      );
+      expect(
+        file.verify('example.com', ed25519, port: 2022),
+        SSHKnownHostStatus.changed,
+      );
+    });
+
     test('keeps the order for a host with nothing on record', () {
       final file = SSHKnownHosts.parse('example.com ssh-rsa ${_b64(rsa)}');
       expect(
         file.hostKeyAlgorithms('other.com'),
         const SSHAlgorithms().hostkey,
       );
+    });
+  });
+
+  group('removeHost removes the lines ssh-keygen -R does', () {
+    for (final (name, text, removed) in [
+      ('plain', _removeFile, _removeMatches),
+      ('hashed', _removeFileHashed, _removeMatchesHashed),
+    ]) {
+      removed.forEach((query, indices) {
+        test('$name: $query', () {
+          final parts = query.split(' ');
+          final lines = text.split('\n');
+          final expected = [
+            for (var i = 0; i < lines.length; i++)
+              if (!indices.contains(i)) lines[i],
+          ].join('\n');
+          expect(
+            SSHKnownHosts.removeHost(
+              text,
+              parts[0],
+              port: int.parse(parts[1]),
+            ),
+            expected,
+          );
+        });
+      });
+    }
+  });
+
+  group('removeHost', () {
+    final key = _key('ssh-ed25519', 1);
+    final line = 'example.com ssh-ed25519 ${_b64(key)}';
+
+    test('keeps lines it cannot read, which ssh-keygen -R refuses', () {
+      expect(
+        SSHKnownHosts.removeHost('not a line\n$line\n', 'example.com'),
+        'not a line\n',
+      );
+    });
+
+    test('keeps the line endings', () {
+      expect(
+        SSHKnownHosts.removeHost('# a\r\n$line\r\n# b\r\n', 'Example.com'),
+        '# a\r\n# b\r\n',
+      );
+      expect(SSHKnownHosts.removeHost('# a\n$line', 'example.com'), '# a');
+    });
+
+    test('then a new key can be recorded', () {
+      final newKey = _key('ssh-ed25519', 2);
+      final kept = SSHKnownHosts.removeHost('$line\n', 'example.com');
+      final added = SSHKnownHosts.line('example.com', newKey, hash: true);
+      final file = SSHKnownHosts.parse('$kept$added\n');
+      expect(file.verify('example.com', newKey), SSHKnownHostStatus.known);
+      expect(file.verify('example.com', key), SSHKnownHostStatus.changed);
     });
   });
 
@@ -425,4 +530,51 @@ const _openSshMatches = {
   'q.short.example 22': [14, 19],
   'qq.short.example 22': [14],
   'unrelated.example 22': [14],
+};
+
+const _removeFile = '''
+# a comment
+example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHl+cmzipl7HdoBJGB9awOZhvduSs3fQE2zoiaQCEQbX plain
+example.com,other.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMHoWbmlD+GZD1ucl7jD++jsrIVQuOEiyfAdzAWgb7mu two hosts
+*.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPIl/thcfnwfEREZqEEX3ADR6+ySx/PHum3SiqNZ873Z wildcard
+example.*,!example.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBQsIOKSen9g54OIRsKojAhHwDZYXYjbbgpagYo4SNS4 negated
+[example.com]:2022 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOyEPkgybDmBML8n6/0jvjR9IIabC/af2h/vcIabC5uU port
+@revoked example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDwmX379ksvY6KkjwPHY9o4Uw56pSv3doji/J92zPeP8 revoked
+@cert-authority example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMiEaCF1psJmU2xV1KPRSWdNgsqnaI3FVb1NgdxKxzD+ ca
+other.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDPp1Jvfu2wpSSt4VnvOCwS+kcVDbkecC8FLKbJ5qy0F other
+
+EXAMPLE.COM ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFMAudktVrLIWuQKM86yDfCMtSpi2PH3nzGrWJ5Xt9/v upper
+''';
+
+const _removeMatches = {
+  'example.com 22': [1, 2, 4, 10],
+  'example.com 2022': [5],
+  'x.example.com 22': [3],
+  'other.com 22': [2, 8],
+  'example.org 22': [],
+  'nothing.com 22': [],
+};
+
+const _removeFileHashed = '''
+# a comment
+|1|q+mG59evCUUf48hqwt50Ui1OfRg=|/hixGIeNnDFfFbSv89EcpwP9iKw= ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHl+cmzipl7HdoBJGB9awOZhvduSs3fQE2zoiaQCEQbX plain
+|1|lWhEGSdkCwpOTHFuMSP8KqZF7g0=|gUdwvhb9Lfvskl2TcfLfeVMTgcg= ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMHoWbmlD+GZD1ucl7jD++jsrIVQuOEiyfAdzAWgb7mu two hosts
+|1|N9jHEf3oDIENOTBV0tx/ZxNLdY4=|/0T30owvj/gHFujI/KP+sFc8E0o= ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMHoWbmlD+GZD1ucl7jD++jsrIVQuOEiyfAdzAWgb7mu two hosts
+*.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPIl/thcfnwfEREZqEEX3ADR6+ySx/PHum3SiqNZ873Z wildcard
+example.*,!example.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBQsIOKSen9g54OIRsKojAhHwDZYXYjbbgpagYo4SNS4 negated
+|1|W4wddoF6dpdljPngxGPrAyDaP8M=|icrnWWFT3vuUfyx4IcMrxnnqEic= ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOyEPkgybDmBML8n6/0jvjR9IIabC/af2h/vcIabC5uU port
+@revoked example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDwmX379ksvY6KkjwPHY9o4Uw56pSv3doji/J92zPeP8 revoked
+@cert-authority example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMiEaCF1psJmU2xV1KPRSWdNgsqnaI3FVb1NgdxKxzD+ ca
+|1|ezKfQDzaUOc6+PSEa69w8uzXlg8=|pzZgKeACEvGe11j6bbhnmZCjIuk= ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDPp1Jvfu2wpSSt4VnvOCwS+kcVDbkecC8FLKbJ5qy0F other
+
+|1|MvznjchCpS+NDdDH5cuKdwmgb4Y=|2NQWt2gepslD4WSmmwvvbuX9Jkg= ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFMAudktVrLIWuQKM86yDfCMtSpi2PH3nzGrWJ5Xt9/v upper
+''';
+
+const _removeMatchesHashed = {
+  'example.com 22': [1, 2, 5, 11],
+  'example.com 2022': [6],
+  'x.example.com 22': [4],
+  'other.com 22': [3, 9],
+  'example.org 22': [],
+  'nothing.com 22': [],
 };
