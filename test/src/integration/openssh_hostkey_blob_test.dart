@@ -40,8 +40,30 @@ void main() {
       expect(SSHHostKey.getType(blob!), 'ssh-ed25519');
       expect(fingerprint, hostkeyFingerprint(blob!));
       // The same key the server holds, as `ssh-keyscan` reports it.
-      final served = await _serverHostKey('ssh_host_ed25519_key.pub');
-      if (served != null) expect(base64.encode(blob!), served);
+      await _expectServerHostKey('ssh_host_ed25519_key.pub', blob!);
+    });
+
+    test('for an RSA host key, type is the negotiated algorithm', () async {
+      String? type;
+      Uint8List? blob;
+      final client = SSHClient(
+        await SSHSocket.connect(localSshdHost, localSshdPort),
+        username: localSshdUser,
+        onPasswordRequest: () => localSshdPassword,
+        algorithms: const SSHAlgorithms(hostkey: [SSHHostkeyType.rsaSha512]),
+        onVerifyHostKeyBlob: (t, _, b) {
+          type = t;
+          blob = b;
+          return true;
+        },
+      );
+      await client.authenticated;
+      client.close();
+
+      // known_hosts records the key type, ssh-rsa, which is in the blob.
+      expect(type, 'rsa-sha2-512');
+      expect(SSHHostKey.getType(blob!), 'ssh-rsa');
+      await _expectServerHostKey('ssh_host_rsa_key.pub', blob!);
     });
 
     test('returning false aborts the connection', () async {
@@ -61,6 +83,20 @@ void main() {
       client.close();
     });
   });
+}
+
+/// Expects [blob] to be the server's host key [file]. Skipped when Docker
+/// can't be asked, as in a local run without it, but not in CI, where a
+/// failure to read the key must not let the check pass unnoticed.
+Future<void> _expectServerHostKey(String file, Uint8List blob) async {
+  final served = await _serverHostKey(file);
+  if (served == null) {
+    if (Platform.environment['CI'] == 'true') {
+      fail('Could not read /etc/ssh/$file from the test sshd container');
+    }
+    return;
+  }
+  expect(base64.encode(blob), served);
 }
 
 /// The base64 blob of the server's host key [file], read from the container

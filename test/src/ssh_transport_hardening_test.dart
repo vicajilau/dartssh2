@@ -632,6 +632,35 @@ void main() {
       await done;
     });
 
+    test('for an RSA key, type is the algorithm and the blob says ssh-rsa',
+        () async {
+      String? type;
+      Uint8List? blob;
+      final transport = primed((socket) => SSHTransport(
+            socket,
+            disableHostkeyVerification: true,
+            onVerifyHostKeyBlob: (t, _, b) {
+              type = t;
+              blob = b;
+              return true;
+            },
+          ));
+      transportTestHooks(transport).hostkeyType = SSHHostkeyType.rsaSha512;
+      final rsaKey = (SSHMessageWriter()
+            ..writeUtf8('ssh-rsa')
+            ..writeMpint(BigInt.from(65537))
+            ..writeMpint(BigInt.parse('c' * 64, radix: 16)))
+          .takeBytes();
+
+      await transportTestHooks(transport).handleMessageKexReply(reply(rsaKey));
+
+      // What known_hosts records is the key type, not the negotiated
+      // algorithm, which is why the README reads it from the blob.
+      expect(type, 'rsa-sha2-512');
+      expect(SSHHostKey.getType(blob!), 'ssh-rsa');
+      transport.close();
+    });
+
     test('onVerifyHostKey is still given the type and fingerprint', () async {
       String? type;
       Uint8List? fingerprint;

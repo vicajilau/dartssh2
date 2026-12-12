@@ -1,6 +1,6 @@
 ## Unreleased
 
-- Added `SSHClient.onVerifyHostKeyBlob`, which is also given the host key blob, so a client can store the key itself on first contact rather than only its fingerprint. `onVerifyHostKey` is unchanged; setting both throws `ArgumentError`.
+- Added `SSHClient.onVerifyHostKeyBlob`, which is also given the host key blob, so a client can store the key itself on first contact rather than only its fingerprint. `onVerifyHostKey` is unchanged; setting both throws `ArgumentError`. [#270](https://github.com/vicajilau/dartssh2/pull/270) [#272](https://github.com/vicajilau/dartssh2/pull/272)
 
 ## [4.3.0] - 2026-12-04
 

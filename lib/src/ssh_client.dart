@@ -182,8 +182,10 @@ class SSHClient {
 
   /// Like [onVerifyHostKey], and also given the host key blob in SSH wire
   /// format, so a client can store the key itself (for example as a
-  /// `known_hosts` entry) on first contact. Set at most one of the two;
-  /// setting both throws [ArgumentError].
+  /// `known_hosts` entry) on first contact. Like [onVerifyHostKey], it is
+  /// consulted once per connection: a rekey that presents a different key
+  /// closes the connection without asking it again. Set at most one of the
+  /// two; setting both throws [ArgumentError].
   final SSHHostkeyBlobVerifyHandler? onVerifyHostKeyBlob;
 
   /// List of identities (key pairs or external signers) to use for
