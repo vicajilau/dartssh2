@@ -7,6 +7,13 @@ on:
   pull_request:
     branches:
       - main
+  # CI runs on the stable SDK with --fatal-infos, so a Dart release that
+  # deprecates something this package uses fails every pull request at once,
+  # as 3.13.2 and 3.14 did. A weekly run on main reports it the week it lands
+  # rather than on the next pull request.
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
 
 # This workflow only reads the repository: it checks out, analyzes, tests, and
 # uploads coverage with a token of its own. The Codecov token comes from
@@ -53,11 +60,11 @@ jobs:
         run: dart pub global run coverage:format_coverage --lcov --in=coverage/test --out=coverage/lcov.info --packages=.dart_tool/package_config.json --report-on=lib
 
       - name: Start a local OpenSSH server
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        if: github.event_name != 'push' || github.ref == 'refs/heads/main'
         run: tool/start_test_sshd.sh
 
       - name: Run integration tests
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        if: github.event_name != 'push' || github.ref == 'refs/heads/main'
         env:
           DARTSSH2_LOCAL_SSHD: '1'
         run: dart test --tags=integration
@@ -144,11 +151,11 @@ jobs:
       # TCP socket of its own. That is also what the README tells web users to
       # write, so the test doubles as a worked example of it.
       - name: Start a local OpenSSH server
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        if: github.event_name != 'push' || github.ref == 'refs/heads/main'
         run: tool/start_test_sshd.sh
 
       - name: Start the WebSocket bridge
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        if: github.event_name != 'push' || github.ref == 'refs/heads/main'
         run: |
           dart run tool/ws_bridge.dart &
           for _ in $(seq 1 30); do
@@ -163,7 +170,7 @@ jobs:
           exit 1
 
       - name: Run interop tests in a browser against the real server
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        if: github.event_name != 'push' || github.ref == 'refs/heads/main'
         run: dart test -p chrome --tags=integration
 
       - name: Stop the local OpenSSH server

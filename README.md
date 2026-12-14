@@ -24,7 +24,8 @@ SSH and SFTP client written in pure Dart, aiming to be feature-rich as well as e
 
 -  **Pure Dart**: Runs on the Dart VM, Flutter and the web. Browser support is checked in CI against a real OpenSSH server, see [Web support](#web-support).
 -  **SSH Session**: Executing commands, spawning shells, setting environment variables, pseudo terminals, etc.
--  **Authentication**: Supports password, in-memory private keys (`SSHKeyPair`), external asynchronous identities (`SSHIdentity` for Secure Enclave, YubiKey/FIDO2, smart cards, OS agents), RFC 4252 §7.8 public-key probing, RFC 4252 §9 hostbased authentication, and keyboard-interactive authentication.
+-  **Authentication**: Supports password, in-memory private keys (`SSHKeyPair`), OpenSSH user certificates (`SSHCertificateIdentity`), external asynchronous identities (`SSHIdentity` for Secure Enclave, YubiKey/FIDO2, smart cards, OS agents), RFC 4252 §7.8 public-key probing, RFC 4252 §9 hostbased authentication, and keyboard-interactive authentication.
+-  **Host key verification**: Checks the server's host key against an OpenSSH `known_hosts` file as `ssh` does (`SSHKnownHosts`), including hashed names, `@revoked` keys and host certificates trusted through `@cert-authority` lines, or through your own callback. See [Verify the host key](#verify-the-host-key).
 -  **Forwarding**: Supports local forwarding, remote forwarding, and dynamic forwarding (SOCKS5 CONNECT).
 -  **SFTP**: Supports all operations defined in [SFTPv3 protocol](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02) including upload, download, list, link, remove, rename, etc.
 -  **Non-blocking Key Exchange**: Automatically offloads heavy key exchange calculations (X25519, NIST Curves, DH) to background isolates on supported VM platforms, preventing the main UI thread from freezing during connection.
@@ -154,6 +155,100 @@ lookup in persistent storage. When `onVerifyHostKey` is omitted, **every host
 key is accepted**, which is only appropriate for tests and for networks you
 already trust end to end.
 
+To store the key itself on first contact (as a `known_hosts` entry, say),
+rather than only its fingerprint, pass `onVerifyHostKeyBlob` instead. It is
+also given the host key blob in SSH wire format, which is what `known_hosts`
+holds base64-encoded. Set one of the two handlers, not both.
+
+`SSHKnownHosts` reads and writes the OpenSSH `known_hosts` format, so a client
+can share `~/.ssh/known_hosts` with `ssh`, and decides as `ssh` does:
+
+```dart
+final home = Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+final file = File('$home/.ssh/known_hosts');
+final knownHosts = SSHKnownHosts.parse(
+  await file.exists() ? await file.readAsString() : '',
+);
+
+final client = SSHClient(
+  await SSHSocket.connect('example.com', 22),
+  username: '<username>',
+  onPasswordRequest: () => '<password>',
+  // Ask for a key of a type on record first, as ssh does.
+  algorithms: SSHAlgorithms(
+    hostkey: knownHosts.hostKeyAlgorithms('example.com'),
+  ),
+  onVerifyHostKeyBlob: (type, fingerprint, hostKey) async {
+    switch (knownHosts.verify('example.com', hostKey)) {
+      case SSHKnownHostStatus.known:
+        return true;
+      case SSHKnownHostStatus.changed: // not the key on record: maybe an attack
+      case SSHKnownHostStatus.revoked:
+        return false;
+      case SSHKnownHostStatus.unknown:
+        final keyType = SSHHostKey.getType(hostKey); // e.g. ssh-ed25519
+        if (!await promptUserToTrust(keyType, utf8.decode(fingerprint))) {
+          return false;
+        }
+        final line = SSHKnownHosts.line('example.com', hostKey, hash: true);
+        await file.parent.create(recursive: true);
+        await file.writeAsString('$line\n', mode: FileMode.append);
+        return true;
+    }
+  },
+);
+```
+
+`changed` means the host has other keys on record but not this one, of any
+type. Without `hostKeyAlgorithms`, a server with keys of several types may
+present one of a type that isn't on record, and be reported as `changed`. If
+the user confirms that the key really changed, `SSHKnownHosts.removeHost`
+drops the old lines from the file's text, as `ssh-keygen -R` does, before the
+new one is appended.
+
+Pass `port:` to each of them, `removeHost` too, for a server that is not on
+port 22; lines for the bare host also apply there, as in `ssh`. `type` is the
+host key algorithm that was negotiated, such as `rsa-sha2-512`, not the key
+type a `known_hosts` line records, which for the same RSA key is `ssh-rsa`, as
+`SSHHostKey.getType` reads from the blob.
+
+Without a user to ask, as in a service or a CI job, return `false` for
+`unknown` too, as `ssh` does with `StrictHostKeyChecking yes`, and add the
+server's key to the file beforehand. [example/known_hosts.dart](https://github.com/vicajilau/dartssh2/blob/main/example/known_hosts.dart)
+does both: it asks on a terminal, as `ssh` does, and refuses otherwise.
+
+In a Flutter app or in a browser there is no `~/.ssh/known_hosts`, but
+`SSHKnownHosts` doesn't need a file: `parse` takes any text and `line` returns
+one, so keep the lines wherever the app keeps its data, and parse them again
+after adding one. The host to pass is always the SSH server's name, also in a
+browser, where the connection goes through a proxy.
+
+#### Host certificates
+
+A server with an OpenSSH host certificate can be trusted through the
+certificate authority that signed it, rather than key by key, with a
+`@cert-authority` line, as `ssh` reads it:
+
+```
+@cert-authority *.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...
+```
+
+With such a line, `hostKeyAlgorithms` puts the host certificate algorithms
+first, so the server presents its certificate, and `verify` returns `known`
+for a certificate that authority signed for the host: a host certificate,
+valid now, with the host among its principals. The host is the name passed to
+`verify`, so connecting by IP address or by an alias works only if the
+certificate names that too, as with `ssh`. The example above needs no other
+change. A certificate the authority didn't sign, or that isn't valid for
+the host, is looked up by the key it certifies, as `ssh` does, and `line`
+records that key.
+
+Certificate algorithms (`SSHHostkeyType.ed25519Cert` and the like) are not in
+the default `SSHAlgorithms`, so a server presents a certificate only when
+asked. For a certificate, `onVerifyHostKey` and `onVerifyHostKeyBlob` are
+given the fingerprint of the key it certifies, as `ssh` shows it, and
+`onVerifyHostKeyBlob` the certificate itself.
+
 > `disableHostkeyVerification: true` is a separate and stronger opt-out: it
 > skips the signature check as well. Do not use it outside of local testing.
 
@@ -243,8 +338,11 @@ either side, no second one is sent and the future tracks the one in flight.
 
 As of 4.0.0 the host key is compared against the one already accepted for the
 connection, and a server that presents a different one has the connection
-terminated with `SSHHostkeyError`, as OpenSSH does. `onVerifyHostKey` is
-consulted once per connection, not once per exchange.
+terminated with `SSHHostkeyError`. `onVerifyHostKey` and
+`onVerifyHostKeyBlob` are consulted once per connection, not once per
+exchange, so a rekey has to keep the key they approved.
+OpenSSH, which checks every exchange's host key against `known_hosts`, would
+accept another key there that `known_hosts` already trusts.
 
 ### Configure handshake and authentication timeouts
 
@@ -464,6 +562,45 @@ curl --proxy socks5h://127.0.0.1:1080 https://ifconfig.me
 If the proxy is working, this command returns the public egress IP seen through
 the SSH tunnel.
 
+### Choose the authentication order, and retry a mistyped password
+
+```dart
+var passwordPrompts = 0;
+final client = SSHClient(
+  socket,
+  username: '<username>',
+  // Try these, in this order. A method left out is never tried.
+  preferredAuthMethods: const [
+    SSHAuthMethod.keyboardInteractive,
+    SSHAuthMethod.password,
+  ],
+  // Ask again after a rejected password, up to three times, as ssh(1) does.
+  maxPasswordAttempts: 3,
+  // A call after the first means the last password was rejected, unless the
+  // server accepted it as one factor of several and wants another.
+  onPasswordRequest: () => promptForPassword(retry: passwordPrompts++ > 0),
+  onUserInfoRequest: (request) => promptForResponses(request),
+);
+```
+
+Without `preferredAuthMethods` the order is public key, password,
+keyboard-interactive, then hostbased; OpenSSH tries keyboard-interactive before
+password. After a failure the client moves on to the next method in the list
+that the server still allows. Put `SSHAuthMethod.none` first to learn which
+methods the server accepts before sending any credentials.
+
+`maxPasswordAttempts` and `maxKeyboardInteractiveAttempts` default to 1. Above
+that, `onPasswordRequest` is called again after a rejected password, on the
+same connection, and a rejected keyboard-interactive conversation starts a new
+one. Neither callback is told whether it is a retry, so count the calls to
+`onPasswordRequest`, as above, to tell the user their last password was
+rejected. (Counting calls to `onUserInfoRequest` counts prompt rounds, not
+conversations, since one conversation can have several.) Returning
+`null` from either callback gives up on that method at once. The limits apply
+per authentication factor, so a partial success starts the count again. The
+server may still close the connection sooner (OpenSSH's `MaxAuthTries`), and
+with `authTimeout` set, the time the user spends retyping counts towards it.
+
 ### Authenticate with public keys
 ```dart
 void main() async {
@@ -477,6 +614,30 @@ void main() async {
   );
 }
 ```
+
+### Authenticate with a user certificate
+
+When the server trusts a certificate authority (`TrustedUserCAKeys`) rather
+than each key, pair the key with the certificate `ssh-keygen -s` signed for
+it:
+
+```dart
+final key = SSHKeyPair.fromPem(await File('id_ed25519').readAsString()).single;
+final client = SSHClient(
+  socket,
+  username: '<username>',
+  identities: [
+    SSHCertificateIdentity.fromText(
+      key,
+      await File('id_ed25519-cert.pub').readAsString(),
+    ),
+  ],
+);
+```
+
+`SSHCertificateIdentity` checks that the certificate is a user certificate for
+that key, and throws `SSHKeyDecodeError` if not. Any `SSHIdentity` can be
+certified, including an external signer.
 
 ### Authenticate with external identities (Secure Enclave, Smart Cards, Hardware Tokens)
 
@@ -582,18 +743,28 @@ void main() async {
 
 ### Connect through a jump server
 
+As with `ssh -J`, the connection to the target goes through the jump server,
+but each server proves who it is on its own: check the target's host key
+under the target's name, not the jump server's.
+
 ```dart
 void main() async {
   final jumpServer = SSHClient(
     await SSHSocket.connect('<jump server>', 22),
     username: '...',
     onPasswordRequest: () => '...',
+    onVerifyHostKeyBlob: (_, __, hostKey) =>
+        knownHosts.verify('<jump server>', hostKey) ==
+        SSHKnownHostStatus.known,
   );
 
   final client = SSHClient(
     await jumpServer.forwardLocal('<target server>', 22),
     username: '...',
     onPasswordRequest: () => '...',
+    onVerifyHostKeyBlob: (_, __, hostKey) =>
+        knownHosts.verify('<target server>', hostKey) ==
+        SSHKnownHostStatus.known,
   );
 
   print(utf8.decode(await client.run('hostname'))); // -> hostname of  <target server>
@@ -801,6 +972,7 @@ void main() async {
 - [example/execute.dart](https://github.com/vicajilau/dartssh2/blob/main/example/execute.dart)
 - [example/forward_local.dart](https://github.com/vicajilau/dartssh2/blob/main/example/forward_local.dart)
 - [example/forward_remote.dart](https://github.com/vicajilau/dartssh2/blob/main/example/forward_remote.dart)
+- [example/known_hosts.dart](https://github.com/vicajilau/dartssh2/blob/main/example/known_hosts.dart)
 - [example/pubkey.dart](https://github.com/vicajilau/dartssh2/blob/main/example/pubkey.dart)
 - [example/shell.dart](https://github.com/vicajilau/dartssh2/blob/main/example/shell.dart)
 - [example/ssh_jump.dart](https://github.com/vicajilau/dartssh2/blob/main/example/ssh_jump.dart)
@@ -821,6 +993,9 @@ void main() async {
 - `rsa-sha2-[256|512]`
 - `ecdsa-sha2-nistp[256|384|521]`
 - `ssh-ed25519`
+- OpenSSH host certificates: `ssh-ed25519-cert-v01@openssh.com`,
+  `rsa-sha2-[256|512]-cert-v01@openssh.com`,
+  `ecdsa-sha2-nistp[256|384|521]-cert-v01@openssh.com`
 
 **Key exchange**: 
 - `mlkem768x25519-sha256` (post-quantum hybrid)
@@ -875,6 +1050,11 @@ no choice:
 - `aes[128|192|256]-cbc`, vulnerable to the plaintext recovery of CVE-2008-5161.
 - `hmac-md5`.
 - The truncated `hmac-sha2-[256|512]-96` variants.
+
+Host certificate algorithms are left out too, for another reason: they are
+only useful with a certificate authority to trust, so `SSHKnownHosts`
+asks for them when a `@cert-authority` line names the host (see
+[Host certificates](#host-certificates)).
 
 > Removed from the defaults in 4.0.0. A server that offers nothing but these
 > was reachable before and is not any more, so if you talk to an older router,
