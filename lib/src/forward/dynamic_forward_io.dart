@@ -120,6 +120,10 @@ class _SocksConnection {
   _SocksState _state = _SocksState.greeting;
 
   void start() {
+    // Done when the client has been sent everything after the remote's end,
+    // or with an error when it left while the remote was still sending.
+    _client.done.then((_) => close(), onError: (_) => close());
+
     _clientSub = _client.listen(
       _onClientData,
       onDone: _handleClientEOF,
@@ -144,8 +148,9 @@ class _SocksConnection {
 
   void _handleRemoteEOF() {
     if (_state == _SocksState.streaming) {
-      _client.destroy();
-      _remoteSub?.cancel();
+      // Not destroy(), which drops what the client hasn't been sent yet. An
+      // error comes out of done as well, which start() listens to.
+      _client.close();
     } else {
       close();
     }
