@@ -3,15 +3,23 @@ import 'dart:io';
 
 import 'package:dartssh2/src/forward/ssh_forward.dart';
 
-/// Sends [socket] what [channel] receives, and completes once both directions
-/// have ended: [socket] has all of it or has left, and [channel] has sent
-/// everything it was given.
+/// Joins [socket] to [channel], and completes once both directions have ended:
+/// [socket] has all that [channel] received or has left, and [channel] has
+/// sent everything that came from [socket].
 ///
-/// The caller passes what it reads from [socket] to [channel]'s sink, and
-/// closes that sink when [socket] ends or fails.
-Future<void> sendToSocket(Socket socket, SSHForwardChannel channel) async {
+/// Each side is paused while the other isn't reading. [input] is what is read
+/// from [socket], for a caller that is already listening to it.
+Future<void> joinSocket(
+  Socket socket,
+  SSHForwardChannel channel, {
+  Stream<List<int>>? input,
+}) async {
+  // A reset ends it as closing does: what came before still has to be sent.
+  channel.sink
+      .addStream((input ?? socket).handleError((_) {}))
+      .whenComplete(channel.sink.close)
+      .ignore();
   try {
-    // Pauses the channel while the socket isn't being read.
     await socket.addStream(channel.stream);
     // The channel has no more to send, but may still be receiving.
     await socket.close();
@@ -28,17 +36,6 @@ Future<void> sendToSocket(Socket socket, SSHForwardChannel channel) async {
 class SocketTunnel {
   Socket? socket;
   SSHForwardChannel? channel;
-
-  /// Passes data both ways until both have ended.
-  Future<void> run(Socket socket, SSHForwardChannel channel) async {
-    // Pauses the socket while the server isn't reading. A reset ends it as
-    // closing does: what came before still has to be sent.
-    channel.sink
-        .addStream(socket.handleError((_) {}))
-        .whenComplete(channel.sink.close)
-        .ignore();
-    await sendToSocket(socket, channel);
-  }
 
   void destroy() {
     channel?.destroy();
