@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -39,7 +40,7 @@ void main() {
       final server = await client.execute(
         'head -c $size /dev/zero | nc -l -p 910$i',
       );
-      final download = await _connect(forward.port, 9100 + i);
+      final download = (await _connect(forward.port, 9100 + i)).data;
       var received = 0;
       while (await download.moveNext()) {
         received += download.current.length;
@@ -51,7 +52,7 @@ void main() {
 
   test('a cancelled download closes the connection to the server', () async {
     final server = await client.execute('yes | nc -l -p 9110');
-    final download = await _connect(forward.port, 9110);
+    final download = (await _connect(forward.port, 9110)).data;
     expect(await download.moveNext(), isTrue);
 
     await download.cancel();
@@ -60,11 +61,46 @@ void main() {
     await server.done.timeout(const Duration(seconds: 10));
     expect((await client.runWithResult('echo after')).exitCode, 0);
   });
+
+  for (final (name, port, command) in [
+    // nc ends its side at once, and goes on receiving.
+    (
+      'the server has nothing to send',
+      9120,
+      'nc -l -p 9120 </dev/null | wc -c'
+    ),
+    (
+      'the server answers after the client left',
+      9121,
+      '(sleep 1; yes | head -c 100000; sleep 2) | nc -l -p 9121 | wc -c',
+    ),
+  ]) {
+    test('an upload arrives whole when $name', () async {
+      const size = 8000000;
+      final server = await client.execute(command);
+      final counted = server.stdout.cast<List<int>>().transform(utf8.decoder);
+      final upload = await _connect(forward.port, port);
+      upload.socket.add(Uint8List(size));
+      await upload.socket.flush();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      upload.socket.destroy();
+
+      expect(
+        int.parse(
+          (await counted.join().timeout(const Duration(seconds: 20))).trim(),
+        ),
+        size,
+      );
+    });
+  }
 }
 
+/// A connection through the proxy, with what arrives after the reply.
+typedef _Connection = ({Socket socket, StreamIterator<Uint8List> data});
+
 /// Connects to [port] on the server through the SOCKS proxy, trying again
-/// until something listens there, and returns what arrives after the reply.
-Future<StreamIterator<Uint8List>> _connect(int proxyPort, int port) async {
+/// until something listens there.
+Future<_Connection> _connect(int proxyPort, int port) async {
   int? code;
   for (var attempt = 0; attempt < 50; attempt++) {
     final socket = await Socket.connect('127.0.0.1', proxyPort);
@@ -96,7 +132,7 @@ Future<StreamIterator<Uint8List>> _connect(int proxyPort, int port) async {
     socket.add([5, 1, 0]); // version 5, no authentication
     socket.add([5, 1, 0, 1, 127, 0, 0, 1, port >> 8, port & 0xff]);
     code = await replied.future.timeout(const Duration(seconds: 10));
-    if (code == 0) return StreamIterator(data.stream);
+    if (code == 0) return (socket: socket, data: StreamIterator(data.stream));
     socket.destroy();
     await Future<void>.delayed(const Duration(milliseconds: 100));
   }
