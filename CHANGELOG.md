@@ -1,3 +1,7 @@
+## Unreleased
+
+- Fixed `SSHClient.forwardDynamic` staying open after the SSH connection ended. It now closes by itself, and its `host` and `port` can still be read afterwards. [#283](https://github.com/vicajilau/dartssh2/pull/283)
+
 ## [4.4.1] - 2026-12-15
 
 - Fixed `SSHClient.forwardDynamic` cutting off large downloads and, when the server ended its side first, uploads. It also refused every connection once `maxConnections` had been opened, even if they had finished. [#282](https://github.com/vicajilau/dartssh2/pull/282)

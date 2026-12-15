@@ -62,6 +62,20 @@ void main() {
     expect((await client.runWithResult('echo after')).exitCode, 0);
   });
 
+  test('the proxy and its downloads end with the SSH connection', () async {
+    await client.execute('yes | nc -l -p 9130');
+    final download = (await _connect(forward.port, 9130)).data;
+    expect(await download.moveNext(), isTrue);
+
+    await client.close();
+
+    await () async {
+      while (await download.moveNext()) {}
+    }()
+        .timeout(const Duration(seconds: 10));
+    expect(forward.isClosed, isTrue);
+  });
+
   for (final (name, port, command) in [
     // nc ends its side at once, and goes on receiving.
     (
