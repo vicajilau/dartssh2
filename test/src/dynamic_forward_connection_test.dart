@@ -224,6 +224,20 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 100));
   });
 
+  test('a client that resets the connection closes an idle channel', () async {
+    await start();
+    final client = await _SocksClient.connect(forward.port);
+    // Little enough for the proxy to have written it all, so that only
+    // reading tells it the client left.
+    client.pause();
+    await remotes.single.send(100);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    client.socket.destroy();
+
+    await _until(() => remotes.single.closed);
+  });
+
   test('a channel closed by the remote ends the client', () async {
     await start();
     final client = await _SocksClient.connect(forward.port);
