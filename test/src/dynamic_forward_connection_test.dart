@@ -8,17 +8,15 @@ import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:dartssh2/src/message/msg_channel.dart';
-import 'package:dartssh2/src/ssh_channel.dart';
-import 'package:dartssh2/src/ssh_message.dart';
 import 'package:test/test.dart';
 
-const _mib = 1 << 20;
+import '../forward_utils.dart';
 
 /// How a SOCKS connection ends, with real clients and real channels, whose
-/// server side is a [_Remote]. An error nobody handles fails the test it
+/// server side is a [TestRemote]. An error nobody handles fails the test it
 /// escapes from.
 void main() {
-  late List<_Remote> remotes;
+  late List<TestRemote> remotes;
   late SSHDynamicForward forward;
 
   Future<void> start({int maxConnections = 128}) async {
@@ -28,7 +26,7 @@ void main() {
       bindPort: 0,
       options: SSHDynamicForwardOptions(maxConnections: maxConnections),
       dial: (_, __) async {
-        final remote = _Remote();
+        final remote = TestRemote();
         addTearDown(remote.controller.destroy);
         remotes.add(remote);
         return remote.channel;
@@ -43,14 +41,14 @@ void main() {
       final client = await _SocksClient.connect(forward.port);
       final remote = remotes.single;
       client.pause();
-      unawaited(remote.send(10 * _mib).then((_) => remote.sendEOF()));
-      await _settled(() => remote.sent);
+      unawaited(remote.send(10 * mib).then((_) => remote.sendEOF()));
+      await settled(() => remote.sent);
       client.resume();
 
       final received = await client.rest();
-      expect(received.length, 10 * _mib);
-      for (var i = 0; i < received.length; i += _Remote.packetSize) {
-        expect(received[i], i ~/ _Remote.packetSize % 256);
+      expect(received.length, 10 * mib);
+      for (var i = 0; i < received.length; i += TestRemote.packetSize) {
+        expect(received[i], i ~/ TestRemote.packetSize % 256);
       }
     });
 
@@ -58,24 +56,24 @@ void main() {
       await start();
       final client = await _SocksClient.connect(forward.port);
       client.pause();
-      unawaited(remotes.single.send(100 * _mib));
+      unawaited(remotes.single.send(100 * mib));
 
-      await _settled(() => remotes.single.sent);
+      await settled(() => remotes.single.sent);
       // A window and what the sockets hold, not all of it in memory.
-      expect(remotes.single.sent, lessThan(30 * _mib));
+      expect(remotes.single.sent, lessThan(30 * mib));
 
       client.resume();
-      await _until(() => remotes.single.sent == 100 * _mib);
+      await until(() => remotes.single.sent == 100 * mib);
     });
 
     test('cancelled by the client closes the channel', () async {
       await start();
       final client = await _SocksClient.connect(forward.port);
-      unawaited(remotes.single.send(1000 * _mib));
+      unawaited(remotes.single.send(1000 * mib));
 
       client.socket.destroy();
 
-      await _until(() => remotes.single.closed);
+      await until(() => remotes.single.closed);
     });
   });
 
@@ -84,43 +82,43 @@ void main() {
       await start();
       final client = await _SocksClient.connect(forward.port);
       final remote = remotes.single;
-      client.socket.add(Uint8List(4 * _mib));
+      client.socket.add(Uint8List(4 * mib));
       await client.socket.flush();
       // A socket drops what is unread when a write to it fails.
-      await _until(() => remote.channel.given == 4 * _mib);
+      await until(() => remote.channel.given == 4 * mib);
       client.socket.destroy();
 
       for (var i = 0; i < 5; i++) {
         await remote.send(100);
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
-      expect(remote.received, lessThan(4 * _mib));
+      expect(remote.received, lessThan(4 * mib));
       expect(remote.closed, isFalse);
 
       remote.read();
-      await _until(() => remote.closed);
-      expect(remote.received, 4 * _mib);
+      await until(() => remote.closed);
+      expect(remote.received, 4 * mib);
     });
 
     test('arrives whole from a client that resets the connection', () async {
       await start();
       final client = await _SocksClient.connect(forward.port);
       final remote = remotes.single;
-      client.socket.add(Uint8List(4 * _mib));
+      client.socket.add(Uint8List(4 * mib));
       await client.socket.flush();
-      await _until(() => remote.channel.given == 4 * _mib);
+      await until(() => remote.channel.given == 4 * mib);
       // Leaving with data unread resets the connection.
       client.pause();
-      await remote.send(_mib);
-      await _settled(() => remote.sent);
+      await remote.send(mib);
+      await settled(() => remote.sent);
       client.socket.destroy();
       await Future<void>.delayed(const Duration(milliseconds: 50));
       expect(remote.closed, isFalse);
 
       // The channel closes after it, though the remote goes on.
       remote.read();
-      await _until(() => remote.closed);
-      expect(remote.received, 4 * _mib);
+      await until(() => remote.closed);
+      expect(remote.received, 4 * mib);
     });
 
     test('arrives whole when the remote has nothing more to send', () async {
@@ -130,12 +128,12 @@ void main() {
       remote.sendEOF();
       await client.ended;
 
-      client.socket.add(Uint8List(4 * _mib));
+      client.socket.add(Uint8List(4 * mib));
       await client.socket.flush();
       unawaited(client.socket.close());
 
-      await _until(() => remote.closed);
-      expect(remote.received, 4 * _mib);
+      await until(() => remote.closed);
+      expect(remote.received, 4 * mib);
     });
 
     test('that ended still gets its answer', () async {
@@ -146,14 +144,14 @@ void main() {
       await client.socket.flush();
       unawaited(client.socket.close());
 
-      await _until(() => remote.receivedEOF);
+      await until(() => remote.receivedEOF);
       expect(remote.received, 3);
       expect(remote.closed, isFalse);
       await remote.send(1000);
       remote.sendEOF();
 
       expect(await client.rest(), hasLength(1000));
-      await _until(() => remote.closed);
+      await until(() => remote.closed);
     });
   });
 
@@ -166,7 +164,7 @@ void main() {
         remotes.last.sendEOF();
         await client.rest();
         client.socket.destroy();
-        await _until(() => remotes.last.closed);
+        await until(() => remotes.last.closed);
       }
     });
 
@@ -193,8 +191,8 @@ void main() {
     await start();
     final client = await _SocksClient.connect(forward.port);
     client.pause();
-    unawaited(remotes.single.send(100 * _mib));
-    await _settled(() => remotes.single.sent);
+    unawaited(remotes.single.send(100 * mib));
+    await settled(() => remotes.single.sent);
     expect(remotes.single.closed, isFalse);
 
     await forward.close().timeout(const Duration(seconds: 5));
@@ -235,7 +233,7 @@ void main() {
 
     client.socket.destroy();
 
-    await _until(() => remotes.single.closed);
+    await until(() => remotes.single.closed);
   });
 
   test('a channel closed by the remote ends the client', () async {
@@ -243,7 +241,7 @@ void main() {
     final client = await _SocksClient.connect(forward.port);
     remotes.single.sendClose();
     await client.rest().timeout(const Duration(seconds: 5));
-    await _until(() => remotes.single.closed);
+    await until(() => remotes.single.closed);
   });
 
   test('a channel that fails ends the client', () async {
@@ -253,7 +251,7 @@ void main() {
     remotes.single.controller.handleMessage(
       SSH_Message_Channel_Data(
         recipientChannel: 0,
-        data: Uint8List(_Remote.packetSize + 1),
+        data: Uint8List(TestRemote.packetSize + 1),
       ),
     );
     await client.ended.timeout(const Duration(seconds: 5));
@@ -279,149 +277,9 @@ void main() {
       fails
           ? channel.finished.completeError(StateError('failed'))
           : channel.finished.complete();
-      await _until(() => channel.destroyed);
+      await until(() => channel.destroyed);
     });
   }
-}
-
-Future<void> _until(bool Function() condition) async {
-  final watch = Stopwatch()..start();
-  while (!condition()) {
-    if (watch.elapsed > const Duration(seconds: 10)) fail('Timed out');
-    await Future<void>.delayed(const Duration(milliseconds: 2));
-  }
-}
-
-/// Waits until [value] stops changing.
-Future<void> _settled(int Function() value) async {
-  int before;
-  do {
-    before = value();
-    await Future<void>.delayed(const Duration(milliseconds: 200));
-  } while (value() != before);
-}
-
-/// The server's side of a channel. It sends within the window it is given,
-/// and gives none beyond the first until told to [read].
-class _Remote {
-  static const packetSize = 32768;
-  static const _window = 2 * _mib;
-
-  late final controller = SSHChannelController(
-    localId: 0,
-    localMaximumPacketSize: packetSize,
-    localInitialWindowSize: _window,
-    remoteId: 0,
-    remoteMaximumPacketSize: packetSize,
-    remoteInitialWindowSize: 2 * packetSize,
-    sendMessage: _handle,
-  );
-
-  late final channel = _CountingChannel(controller.channel);
-
-  var sent = 0;
-  var received = 0;
-  var receivedEOF = false;
-  var closed = false;
-
-  var _credit = _window;
-  var _ungranted = 0;
-  var _reading = false;
-
-  void _handle(SSHMessage message) {
-    switch (message) {
-      case SSH_Message_Channel_Data():
-        expect(closed, isFalse);
-        received += message.data.length;
-        _ungranted += message.data.length;
-        // Not from within the send, which hasn't counted it yet.
-        if (_reading) scheduleMicrotask(_grant);
-      case SSH_Message_Channel_Window_Adjust():
-        _credit += message.bytesToAdd;
-      case SSH_Message_Channel_EOF():
-        receivedEOF = true;
-      case SSH_Message_Channel_Close():
-        closed = true;
-    }
-  }
-
-  void read() {
-    _reading = true;
-    _grant();
-  }
-
-  void _grant() {
-    if (_ungranted == 0) return;
-    final bytes = _ungranted;
-    _ungranted = 0;
-    controller.handleMessage(
-      SSH_Message_Channel_Window_Adjust(recipientChannel: 0, bytesToAdd: bytes),
-    );
-  }
-
-  /// Sends [length] bytes, each packet filled with its number.
-  Future<void> send(int length) async {
-    for (var left = length, i = 0; left > 0 && !closed; i++) {
-      final size = left < packetSize ? left : packetSize;
-      while (_credit < size) {
-        if (closed) return;
-        await Future<void>.delayed(const Duration(milliseconds: 1));
-      }
-      _credit -= size;
-      left -= size;
-      sent += size;
-      controller.handleMessage(
-        SSH_Message_Channel_Data(
-          recipientChannel: 0,
-          data: Uint8List(size)..fillRange(0, size, i),
-        ),
-      );
-      await Future<void>.delayed(Duration.zero);
-    }
-  }
-
-  void sendEOF() =>
-      controller.handleMessage(SSH_Message_Channel_EOF(recipientChannel: 0));
-
-  void sendClose() =>
-      controller.handleMessage(SSH_Message_Channel_Close(recipientChannel: 0));
-}
-
-/// Counts what the proxy has read from the client and given to the channel.
-class _CountingChannel extends SSHForwardChannel {
-  _CountingChannel(super.channel);
-
-  var given = 0;
-
-  @override
-  late final StreamSink<List<int>> sink =
-      _CountingSink(super.sink, (length) => given += length);
-}
-
-class _CountingSink implements StreamSink<List<int>> {
-  _CountingSink(this._sink, this._count);
-
-  final StreamSink<List<int>> _sink;
-  final void Function(int length) _count;
-
-  @override
-  void add(List<int> data) {
-    _count(data.length);
-    _sink.add(data);
-  }
-
-  @override
-  void addError(Object error, [StackTrace? stackTrace]) =>
-      _sink.addError(error, stackTrace);
-
-  @override
-  Future<void> addStream(Stream<List<int>> stream) => _sink.addStream(stream);
-
-  @override
-  Future<void> close() => _sink.close();
-
-  @override
-  Future<void> get done => _sink.done;
 }
 
 /// A SOCKS client that asked for a connection and read the reply to it.

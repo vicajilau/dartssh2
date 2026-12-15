@@ -17,16 +17,15 @@ void main(List<String> args) async {
 
   await client.authenticated;
 
-  final serverSocket = await ServerSocket.bind('localhost', 8080);
+  final forward = await client.forwardLocalPort(
+    'httpbin.org',
+    80,
+    bindPort: 8080,
+    onConnectionError: (error, _) => print('Connection failed: $error'),
+  );
 
-  print('Listening on ${serverSocket.address.address}:${serverSocket.port}');
+  print('Listening on ${forward.host}:${forward.port}');
 
-  await for (final socket in serverSocket) {
-    final forward = await client.forwardLocal('httpbin.org', 80);
-    forward.stream.cast<List<int>>().pipe(socket);
-    socket.cast<List<int>>().pipe(forward.sink);
-  }
-
-  client.close();
+  // Forwards until the SSH connection ends.
   await client.done;
 }
