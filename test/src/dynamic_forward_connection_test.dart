@@ -31,7 +31,7 @@ void main() {
         final remote = _Remote();
         addTearDown(remote.controller.destroy);
         remotes.add(remote);
-        return SSHForwardChannel(remote.controller.channel);
+        return remote.channel;
       },
     );
     addTearDown(forward.close);
@@ -86,9 +86,8 @@ void main() {
       final remote = remotes.single;
       client.socket.add(Uint8List(4 * _mib));
       await client.socket.flush();
-      // Let the proxy read it: a socket drops what is unread when a write to
-      // it fails.
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      // A socket drops what is unread when a write to it fails.
+      await _until(() => remote.channel.given == 4 * _mib);
       client.socket.destroy();
 
       for (var i = 0; i < 5; i++) {
@@ -98,6 +97,27 @@ void main() {
       expect(remote.received, lessThan(4 * _mib));
       expect(remote.closed, isFalse);
 
+      remote.read();
+      await _until(() => remote.closed);
+      expect(remote.received, 4 * _mib);
+    });
+
+    test('arrives whole from a client that resets the connection', () async {
+      await start();
+      final client = await _SocksClient.connect(forward.port);
+      final remote = remotes.single;
+      client.socket.add(Uint8List(4 * _mib));
+      await client.socket.flush();
+      await _until(() => remote.channel.given == 4 * _mib);
+      // Leaving with data unread resets the connection.
+      client.pause();
+      await remote.send(_mib);
+      await _settled(() => remote.sent);
+      client.socket.destroy();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(remote.closed, isFalse);
+
+      // The channel closes after it, though the remote goes on.
       remote.read();
       await _until(() => remote.closed);
       expect(remote.received, 4 * _mib);
@@ -283,6 +303,8 @@ class _Remote {
     sendMessage: _handle,
   );
 
+  late final channel = _CountingChannel(controller.channel);
+
   var sent = 0;
   var received = 0;
   var receivedEOF = false;
@@ -349,6 +371,43 @@ class _Remote {
 
   void sendClose() =>
       controller.handleMessage(SSH_Message_Channel_Close(recipientChannel: 0));
+}
+
+/// Counts what the proxy has read from the client and given to the channel.
+class _CountingChannel extends SSHForwardChannel {
+  _CountingChannel(super.channel);
+
+  var given = 0;
+
+  @override
+  late final StreamSink<List<int>> sink =
+      _CountingSink(super.sink, (length) => given += length);
+}
+
+class _CountingSink implements StreamSink<List<int>> {
+  _CountingSink(this._sink, this._count);
+
+  final StreamSink<List<int>> _sink;
+  final void Function(int length) _count;
+
+  @override
+  void add(List<int> data) {
+    _count(data.length);
+    _sink.add(data);
+  }
+
+  @override
+  void addError(Object error, [StackTrace? stackTrace]) =>
+      _sink.addError(error, stackTrace);
+
+  @override
+  Future<void> addStream(Stream<List<int>> stream) => _sink.addStream(stream);
+
+  @override
+  Future<void> close() => _sink.close();
+
+  @override
+  Future<void> get done => _sink.done;
 }
 
 /// A SOCKS client that asked for a connection and read the reply to it.
