@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Fixed `SSHClient.forwardDynamic` cutting off large downloads and, when the server ended its side first, uploads. It also refused every connection once `maxConnections` had been opened, even if they had finished. [#282](https://github.com/vicajilau/dartssh2/pull/282)
+- Fixed a `SocketException` that the app could not catch when a client of `SSHClient.forwardDynamic` left early, which also kept its connection open on the server. [#282](https://github.com/vicajilau/dartssh2/pull/282)
+- Fixed `SSHClient.forwardDynamic` holding a whole download in memory when its client was slower than the server. [#282](https://github.com/vicajilau/dartssh2/pull/282)
 - Fixed a `SocketException` that the app could not catch when the server closed the connection during the handshake. `SSHClient.close()` no longer throws if the socket fails while closing. [#281](https://github.com/vicajilau/dartssh2/pull/281)
 
 ## [4.4.0] - 2026-12-12

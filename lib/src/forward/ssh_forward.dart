@@ -43,13 +43,23 @@ abstract class SSHDynamicForward {
   Future<void> close();
 }
 
+final _sent = Expando<Future<void>>();
+
+/// Completes once [channel]'s sink is closed and all it was given has been
+/// sent, which may have to wait for the remote to make room for it.
+///
+/// For the SOCKS proxy, and not exported. A channel of another class only
+/// tells when it is done.
+Future<void> forwardChannelSent(SSHForwardChannel channel) =>
+    _sent[channel] ?? channel.done;
+
 /// Adapts an [SSHChannel] to behave as an [SSHSocket].
 class SSHForwardChannel implements SSHSocket {
   final SSHChannel _channel;
 
   /// Creates an [SSHForwardChannel] wrapping an underlying [_channel].
   SSHForwardChannel(this._channel) {
-    _sinkController.stream
+    _sent[this] = _sinkController.stream
         .map((data) => data is Uint8List ? data : Uint8List.fromList(data))
         .map((data) => SSHChannelData(data))
         .pipe(_channel.sink);

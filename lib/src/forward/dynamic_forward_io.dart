@@ -113,17 +113,21 @@ class _SocksConnection {
 
   SSHForwardChannel? _remote;
   StreamSubscription<List<int>>? _clientSub;
-  StreamSubscription<Uint8List>? _remoteSub;
   Timer? _handshakeTimer;
   bool _closed = false;
   bool _dialing = false;
   _SocksState _state = _SocksState.greeting;
 
   void start() {
+    // A failed write ends _stream(), or came too late to matter.
+    _client.done.ignore();
+
     _clientSub = _client.listen(
       _onClientData,
       onDone: _handleClientEOF,
-      onError: (_, __) => close(),
+      // A reset. What the client sent before it still has to be sent on, and
+      // _stream() fails by itself.
+      onError: (_, __) => _handleClientEOF(),
       cancelOnError: true,
     );
 
@@ -136,19 +140,25 @@ class _SocksConnection {
   void _handleClientEOF() {
     if (_state == _SocksState.streaming) {
       _remote?.sink.close();
-      _clientSub?.cancel();
     } else {
       close();
     }
   }
 
-  void _handleRemoteEOF() {
-    if (_state == _SocksState.streaming) {
-      _client.destroy();
-      _remoteSub?.cancel();
-    } else {
-      close();
+  /// Runs the connection once it is open, until both sides are done.
+  Future<void> _stream(SSHForwardChannel remote) async {
+    try {
+      // Pauses the remote while the client isn't reading.
+      await _client.addStream(remote.stream);
+      // The remote has no more to send, but may still be receiving.
+      await _client.close();
+    } catch (_) {
+      // The client left. Reading from it ends on its own, after what it sent.
     }
+    // What the client sent still has to reach the remote.
+    await Future.any([forwardChannelSent(remote), remote.done])
+        .catchError((_) {});
+    await close();
   }
 
   Future<void> close() async {
@@ -156,7 +166,6 @@ class _SocksConnection {
     _closed = true;
 
     await _clientSub?.cancel();
-    await _remoteSub?.cancel();
     _handshakeTimer?.cancel();
 
     _remote?.destroy();
@@ -230,13 +239,6 @@ class _SocksConnection {
         return;
       }
 
-      _remoteSub = _remote!.stream.listen(
-        _client.add,
-        onDone: _handleRemoteEOF,
-        onError: (_, __) => close(),
-        cancelOnError: true,
-      );
-
       _sendReply(_SocksReply.succeeded);
       _state = _SocksState.streaming;
 
@@ -244,6 +246,7 @@ class _SocksConnection {
       if (pending.isNotEmpty) {
         _remote!.sink.add(pending);
       }
+      unawaited(_stream(_remote!));
     }
   }
 
