@@ -148,8 +148,8 @@ class _SocksConnection {
 
   void _handleRemoteEOF() {
     if (_state == _SocksState.streaming) {
-      // Not destroy(), which drops what the client hasn't been sent yet. An
-      // error comes out of done as well, which start() listens to.
+      // Not destroy(), which drops what the client hasn't been sent yet. This
+      // returns the same future as done, which start() listens to.
       _client.close();
     } else {
       close();
