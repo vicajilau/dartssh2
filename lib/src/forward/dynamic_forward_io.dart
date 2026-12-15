@@ -215,7 +215,7 @@ class _SocksConnection {
       _handshakeTimer?.cancel();
       _handshakeTimer = null;
 
-      final dialing = dial(target.host, target.port);
+      final dialing = Future.sync(() => dial(target.host, target.port));
       try {
         _remote = await dialing.timeout(options.connectTimeout);
       } catch (_) {

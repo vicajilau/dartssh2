@@ -217,6 +217,19 @@ void main() {
     });
   });
 
+  test('a dial that throws at once is answered', () async {
+    final forward = await startDynamicForward(
+      bindHost: '127.0.0.1',
+      bindPort: 0,
+      options: const SSHDynamicForwardOptions(),
+      dial: (_, __) => throw StateError('Not connected'),
+    );
+    addTearDown(forward.close);
+    final client = await _SocksClient.connect(forward.port);
+    expect(client.reply, 4); // host unreachable
+    await client.ended;
+  });
+
   test('a channel that opens after connectTimeout is closed', () async {
     final channel = Completer<SSHForwardChannel>();
     final forward = await startDynamicForward(
