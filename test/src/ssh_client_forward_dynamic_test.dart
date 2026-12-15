@@ -5,6 +5,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
@@ -39,12 +40,83 @@ void main() {
       client.close();
       await client.done;
     });
+
+    test('closes when the client is closed', () async {
+      final client = _authenticatedClient(_FakeSSHSocket());
+      final forward = await client.forwardDynamic();
+
+      await client.close();
+      await pumpEventQueue();
+
+      expect(forward.isClosed, isTrue);
+      await expectLater(
+        Socket.connect('127.0.0.1', forward.port),
+        throwsA(isA<SocketException>()),
+      );
+    });
+
+    test('closes, with its clients, when the connection is lost', () async {
+      final socket = _FakeSSHSocket();
+      final client = _authenticatedClient(socket);
+      client.done.ignore();
+      final forward = await client.forwardDynamic();
+      final local = await Socket.connect('127.0.0.1', forward.port);
+      addTearDown(local.destroy);
+      local.add([5, 1, 0]);
+      final received = local.toList();
+
+      socket.fail(StateError('connection lost'));
+
+      await received.timeout(const Duration(seconds: 5));
+      expect(forward.isClosed, isTrue);
+    });
+
+    test('closes if the connection ends while it is starting', () async {
+      final client = _authenticatedClient(_FakeSSHSocket());
+      await client.authenticated;
+      final starting = client.forwardDynamic();
+      await Future<void>.microtask(() {});
+      await client.close();
+
+      final forward = await starting;
+      await pumpEventQueue();
+      expect(forward.isClosed, isTrue);
+    });
+
+    test('fails once the connection has ended', () async {
+      final client = _authenticatedClient(_FakeSSHSocket());
+      await client.authenticated;
+      await client.close();
+
+      await expectLater(
+        client.forwardDynamic(),
+        throwsA(isA<SSHStateError>()),
+      );
+    });
+
+    test('can be closed before the client is', () async {
+      final client = _authenticatedClient(_FakeSSHSocket());
+      final forward = await client.forwardDynamic();
+      await forward.close();
+      await client.close();
+      await client.done;
+    });
   });
+}
+
+SSHClient _authenticatedClient(SSHSocket socket) {
+  final client = SSHClient(socket, username: 'demo', keepAliveInterval: null);
+  scheduleMicrotask(() {
+    client.handlePacket(SSH_Message_Userauth_Success().encode());
+  });
+  return client;
 }
 
 class _FakeSSHSocket implements SSHSocket {
   final _inputController = StreamController<Uint8List>();
   final _doneCompleter = Completer<void>();
+
+  void fail(Object error) => _inputController.addError(error);
 
   @override
   Stream<Uint8List> get stream => _inputController.stream;

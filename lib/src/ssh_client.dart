@@ -615,6 +615,8 @@ class SSHClient {
   /// is supported. Use [filter] to optionally deny specific target
   /// destinations. Use [options] to tune timeouts and connection limits.
   ///
+  /// The server closes by itself when the SSH connection ends.
+  ///
   /// Not supported on platforms without `dart:io`.
   Future<SSHDynamicForward> forwardDynamic({
     String bindHost = '127.0.0.1',
@@ -623,13 +625,17 @@ class SSHClient {
     SSHDynamicConnectionFilter? filter,
   }) async {
     await _authenticated.future;
-    return startDynamicForward(
+    _terminalState.throwIfTerminated();
+    final forward = await startDynamicForward(
       bindHost: bindHost,
       bindPort: bindPort,
       options: options,
       filter: filter,
       dial: forwardLocal,
     );
+    // Right away if the connection ended while the port was being bound.
+    _transport.done.whenComplete(forward.close).ignore();
+    return forward;
   }
 
   /// Forward local connections to a remote Unix domain socket at [remoteSocketPath] on the

@@ -34,7 +34,8 @@ class _SSHDynamicForwardImpl implements SSHDynamicForward {
     required this.options,
     required this.filter,
     required this.dial,
-  }) {
+  })  : host = _server.address.host,
+        port = _server.port {
     _serverSub = _server.listen(_handleClient);
   }
 
@@ -46,11 +47,12 @@ class _SSHDynamicForwardImpl implements SSHDynamicForward {
   final _connections = <_SocksConnection>{};
   bool _closed = false;
 
+  // Read once, as a closed server has neither.
   @override
-  String get host => _server.address.host;
+  final String host;
 
   @override
-  int get port => _server.port;
+  final int port;
 
   @override
   bool get isClosed => _closed;

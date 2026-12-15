@@ -504,7 +504,7 @@ void main() async {
   await for (final socket in serverSocket) {
     final forward = await client.forwardLocal('httpbin.org', 80);
     forward.stream.cast<List<int>>().pipe(socket);
-    socket.pipe(forward.sink);
+    socket.cast<List<int>>().pipe(forward.sink);
   }
 }
 ```
@@ -523,7 +523,7 @@ void main() async {
   await for (final connection in forward.connections) {
     final socket = await Socket.connect('localhost', 22);
     connection.stream.cast<List<int>>().pipe(socket);
-    socket.pipe(connection.sink);
+    socket.cast<List<int>>().pipe(connection.sink);
   }
 }
 ```
@@ -549,6 +549,8 @@ void main() async {
   print('SOCKS5 proxy at ${dynamicForward.host}:${dynamicForward.port}');
 }
 ```
+
+The proxy closes by itself when the SSH connection ends.
 
 This currently supports SOCKS5 `NO AUTH` + `CONNECT`.
 It requires `dart:io` and is not available on web runtimes.
@@ -1086,10 +1088,10 @@ void main() async {
 
 | **Type**            | **Decode** | **Decrypt** | **Encode** | **Encrypt** |
 |---------------------|------------|-------------|------------|-------------|
-| **RSA**             | ✔️         | ✔️          | ✔️         | WIP         |
-| **OpenSSH RSA**     | ✔️         | ✔️          | ✔️         | WIP         |
-| **OpenSSH ECDSA**   | ✔️         | ✔️          | ✔️         | WIP         |
-| **OpenSSH Ed25519** | ✔️         | ✔️          | ✔️         | WIP         |
+| **RSA**             | ✔️         | ✔️          | ✔️         | ❌          |
+| **OpenSSH RSA**     | ✔️         | ✔️          | ✔️         | ✔️          |
+| **OpenSSH ECDSA**   | ✔️         | ✔️          | ✔️         | ✔️          |
+| **OpenSSH Ed25519** | ✔️         | ✔️          | ✔️         | ✔️          |
 
 
   
