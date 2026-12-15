@@ -1,6 +1,9 @@
 ## Unreleased
 
-- Fixed `SSHClient.forwardDynamic` staying open after the SSH connection ended. It now closes by itself, and its `host` and `port` can still be read afterwards. [#283](https://github.com/vicajilau/dartssh2/pull/283)
+- Added `SSHClient.forwardLocalPort`, `forwardLocalPortToUnix` and `forwardRemotePort`, to forward a whole port as `ssh -L` and `ssh -R` do. Each connection is handled for you, and a failed one goes to `onConnectionError` without affecting the rest. [#284](https://github.com/vicajilau/dartssh2/pull/284)
+- Added `SSHDynamicForward.done`, which completes when the proxy has closed. [#284](https://github.com/vicajilau/dartssh2/pull/284)
+- Fixed an `SSHStateError` that the app could not catch when `SSHRemoteForward.close()` was called after the connection had ended. [#284](https://github.com/vicajilau/dartssh2/pull/284)
+- Fixed `SSHClient.forwardDynamic` staying open after the SSH connection ended. It now closes by itself, and calling `forwardDynamic` once the connection has ended throws `SSHStateError`. [#283](https://github.com/vicajilau/dartssh2/pull/283)
 
 ## [4.4.1] - 2026-12-15
 
