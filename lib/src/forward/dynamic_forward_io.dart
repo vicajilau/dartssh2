@@ -125,7 +125,9 @@ class _SocksConnection {
     _clientSub = _client.listen(
       _onClientData,
       onDone: _handleClientEOF,
-      onError: (_, __) => _handleClientReset(),
+      // A reset. What the client sent before it still has to be sent on, and
+      // _stream() fails by itself.
+      onError: (_, __) => _handleClientEOF(),
       cancelOnError: true,
     );
 
@@ -143,19 +145,6 @@ class _SocksConnection {
     }
   }
 
-  void _handleClientReset() {
-    _handleClientEOF();
-    // Nobody is left to send to, so don't wait for the remote to end too.
-    if (_state == _SocksState.streaming) _finishUpload(_remote!);
-  }
-
-  /// Closes the connection once the remote has what the client sent.
-  Future<void> _finishUpload(SSHForwardChannel remote) async {
-    await Future.any([forwardChannelSent(remote), remote.done])
-        .catchError((_) {});
-    await close();
-  }
-
   /// Runs the connection once it is open, until both sides are done.
   Future<void> _stream(SSHForwardChannel remote) async {
     try {
@@ -166,7 +155,10 @@ class _SocksConnection {
     } catch (_) {
       // The client left. Reading from it ends on its own, after what it sent.
     }
-    await _finishUpload(remote);
+    // What the client sent still has to reach the remote.
+    await Future.any([forwardChannelSent(remote), remote.done])
+        .catchError((_) {});
+    await close();
   }
 
   Future<void> close() async {
