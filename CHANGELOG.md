@@ -1,6 +1,6 @@
 ## Unreleased
 
-- Fixed a `SocketException` that the app could not catch when the server closed the connection during the handshake. `SSHClient.close()` no longer throws if the socket fails while closing.
+- Fixed a `SocketException` that the app could not catch when the server closed the connection during the handshake. `SSHClient.close()` no longer throws if the socket fails while closing. [#281](https://github.com/vicajilau/dartssh2/pull/281)
 
 ## [4.4.0] - 2026-12-12
 
