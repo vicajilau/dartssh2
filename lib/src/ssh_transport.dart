@@ -633,6 +633,8 @@ class SSHTransport {
   }
 
   /// Closes the SSH transport, cancels the socket subscription, and terminates the connection.
+  ///
+  /// Doesn't fail if the socket does while closing.
   Future<void> close() async {
     printDebug?.call('SSHTransport.close');
     if (isClosed) return;
@@ -643,7 +645,15 @@ class SSHTransport {
       SSHStateError('Transport closed before the key exchange completed'),
       StackTrace.current,
     );
-    await socket.close();
+    try {
+      await socket.close();
+    } catch (error) {
+      // A write that failed because the peer had already closed, say, comes
+      // out here too. The connection is over either way, and whoever called
+      // close() without awaiting it, as _onSocketDone does, couldn't catch it.
+      printDebug?.call('SSHTransport.close: socket.close failed: $error');
+      socket.destroy();
+    }
   }
 
   /// Closes the SSH transport and completes the [done] future with an [error].

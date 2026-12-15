@@ -1,3 +1,7 @@
+## Unreleased
+
+- Fixed a `SocketException` that the app could not catch when the server closed the connection during the handshake. `SSHClient.close()` no longer throws if the socket fails while closing. [#281](https://github.com/vicajilau/dartssh2/pull/281)
+
 ## [4.4.0] - 2026-12-12
 
 - Documented how to check host keys in common setups: through a jump server, without a user to ask, and in a Flutter or web app, with a new `example/known_hosts.dart`. [#279](https://github.com/vicajilau/dartssh2/pull/279)
