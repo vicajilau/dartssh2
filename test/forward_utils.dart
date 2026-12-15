@@ -115,7 +115,7 @@ class TestRemote {
       controller.handleMessage(SSH_Message_Channel_Close(recipientChannel: 0));
 }
 
-/// Counts what the proxy has read from the client and given to the channel.
+/// Counts what has been read from the client and given to the channel.
 class CountingChannel extends SSHForwardChannel {
   CountingChannel(super.channel);
 
@@ -143,7 +143,12 @@ class _CountingSink implements StreamSink<List<int>> {
       _sink.addError(error, stackTrace);
 
   @override
-  Future<void> addStream(Stream<List<int>> stream) => _sink.addStream(stream);
+  Future<void> addStream(Stream<List<int>> stream) => _sink.addStream(
+        stream.map((data) {
+          _count(data.length);
+          return data;
+        }),
+      );
 
   @override
   Future<void> close() => _sink.close();

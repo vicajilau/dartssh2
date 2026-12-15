@@ -78,6 +78,22 @@ void main() {
     (await Socket.connect(forward.host, forward.port)).destroy();
   });
 
+  test('closing the client reports no failed connections', () async {
+    final errors = <Object>[];
+    final forward = await client.forwardLocalPort(
+      'example.com',
+      80,
+      onConnectionError: (error, _) => errors.add(error),
+    );
+    // The server never answers whether it can connect.
+    final local = await Socket.connect('127.0.0.1', forward.port);
+    addTearDown(local.destroy);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await client.close();
+    await local.drain<void>().timeout(const Duration(seconds: 5));
+    expect(errors, isEmpty);
+  });
+
   test('a local forward fails if its port is taken', () async {
     final server = await ServerSocket.bind('127.0.0.1', 0);
     addTearDown(server.close);

@@ -1130,6 +1130,8 @@ class SSHClient {
   Future<void> close() async {
     _handshakeTimeoutTimer?.cancel();
     _authTimeoutTimer?.cancel();
+    // First, so that they don't report what this ends as failed connections.
+    _closePortForwards();
     final error = SSHStateError('SSH client closed');
     _terminatePendingOperations(error);
     _closeChannels(error);
@@ -1230,14 +1232,18 @@ class SSHClient {
     final terminalError = error ?? SSHStateError('SSH connection closed');
     _terminatePendingOperations(terminalError, stackTrace);
 
-    for (final forward in _portForwards.toList()) {
-      forward.close().ignore();
-    }
+    _closePortForwards();
 
     try {
       _closeChannels(terminalError, stackTrace);
     } catch (e) {
       printDebug?.call("SSHClient::_handleTransportClosed - error: $e");
+    }
+  }
+
+  void _closePortForwards() {
+    for (final forward in _portForwards.toList()) {
+      forward.close().ignore();
     }
   }
 

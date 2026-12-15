@@ -109,6 +109,44 @@ void main() {
       expect(errors, isEmpty);
     });
 
+    test('does not read more than the server does', () async {
+      const size = 50 * mib;
+      final forward = await startLocal();
+      final peer = await connect(forward);
+      final remote = remotes.single;
+      peer.socket.add(Uint8List(size));
+      unawaited(peer.socket.close());
+      await until(() => remote.channel.given > 0);
+      await settled(() => remote.channel.given);
+      // What was waiting in the socket is read at once.
+      expect(remote.channel.given, lessThan(size ~/ 3));
+
+      remote.read();
+      await until(() => remote.receivedEOF);
+      expect(remote.received, size);
+    });
+
+    test('sends all of an upload whose client was reset', () async {
+      const size = 4 * mib;
+      final forward = await startLocal();
+      final peer = await connect(forward);
+      final remote = remotes.single..read();
+      peer.socket.add(Uint8List(size));
+      await until(() => remote.received == size);
+      peer.socket.setRawOption(
+        // SO_LINGER with no time, so that closing resets the connection.
+        RawSocketOption(
+          RawSocketOption.levelSocket,
+          Platform.isLinux ? 13 : 0x80,
+          Uint8List.fromList([1, 0, 0, 0, 0, 0, 0, 0]),
+        ),
+      );
+      peer.socket.destroy();
+      await until(() => remote.receivedEOF);
+      expect(remote.received, size);
+      expect(errors, isEmpty);
+    });
+
     test('does not mind clients that leave at once', () async {
       final forward = await startLocal();
       for (var i = 0; i < 100; i++) {

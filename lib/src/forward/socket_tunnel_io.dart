@@ -31,14 +31,13 @@ class SocketTunnel {
 
   /// Passes data both ways until both have ended.
   Future<void> run(Socket socket, SSHForwardChannel channel) async {
-    final subscription = socket.listen(
-      channel.sink.add,
-      onDone: channel.sink.close,
-      onError: (_) => channel.sink.close(),
-      cancelOnError: true,
-    );
+    // Pauses the socket while the server isn't reading. A reset ends it as
+    // closing does: what came before still has to be sent.
+    channel.sink
+        .addStream(socket.handleError((_) {}))
+        .whenComplete(channel.sink.close)
+        .ignore();
     await sendToSocket(socket, channel);
-    await subscription.cancel();
   }
 
   void destroy() {
