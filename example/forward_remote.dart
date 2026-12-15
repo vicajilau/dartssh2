@@ -17,21 +17,15 @@ void main(List<String> args) async {
 
   await client.authenticated;
 
-  final forward = await client.forwardRemote(port: 2222);
+  final forward = await client.forwardRemotePort(
+    'localhost',
+    22,
+    bindPort: 2222,
+    onConnectionError: (error, _) => print('Connection failed: $error'),
+  );
 
-  if (forward == null) {
-    print('Failed to forward remote port');
-    exit(1);
-  }
+  print('Forwarding ${forward.host}:${forward.port} on the server to port 22');
 
-  print('Forwarding remote port 2222 to localhost:22');
-
-  await for (final connection in forward.connections) {
-    final socket = await Socket.connect('localhost', 22);
-    connection.stream.cast<List<int>>().pipe(socket);
-    socket.cast<List<int>>().pipe(connection.sink);
-  }
-
-  client.close();
+  // Forwards until the SSH connection ends.
   await client.done;
 }

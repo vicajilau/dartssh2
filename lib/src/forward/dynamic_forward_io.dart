@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dartssh2/src/forward/socket_tunnel_io.dart';
 import 'package:dartssh2/src/forward/ssh_forward.dart';
 
 /// Callback invoked to dial an SSH forwarded channel to a target [host] and [port].
@@ -28,7 +29,8 @@ Future<SSHDynamicForward> startDynamicForward({
   );
 }
 
-class _SSHDynamicForwardImpl implements SSHDynamicForward {
+class _SSHDynamicForwardImpl extends PortForwardBase
+    implements SSHDynamicForward {
   _SSHDynamicForwardImpl(
     this._server, {
     required this.options,
@@ -45,7 +47,6 @@ class _SSHDynamicForwardImpl implements SSHDynamicForward {
   final SSHDynamicDial dial;
   late final StreamSubscription<Socket> _serverSub;
   final _connections = <_SocksConnection>{};
-  bool _closed = false;
 
   // Read once, as a closed server has neither.
   @override
@@ -54,11 +55,8 @@ class _SSHDynamicForwardImpl implements SSHDynamicForward {
   @override
   final int port;
 
-  @override
-  bool get isClosed => _closed;
-
   void _handleClient(Socket client) {
-    if (_closed) {
+    if (isClosed) {
       client.destroy();
       return;
     }
@@ -78,10 +76,7 @@ class _SSHDynamicForwardImpl implements SSHDynamicForward {
   }
 
   @override
-  Future<void> close() async {
-    if (_closed) return;
-    _closed = true;
-
+  Future<void> shutDown() async {
     await _serverSub.cancel();
     await _server.close();
 
@@ -121,14 +116,14 @@ class _SocksConnection {
   _SocksState _state = _SocksState.greeting;
 
   void start() {
-    // A failed write ends _stream(), or came too late to matter.
+    // A failed write ends sendToSocket(), or came too late to matter.
     _client.done.ignore();
 
     _clientSub = _client.listen(
       _onClientData,
       onDone: _handleClientEOF,
       // A reset. What the client sent before it still has to be sent on, and
-      // _stream() fails by itself.
+      // sendToSocket() fails by itself.
       onError: (_, __) => _handleClientEOF(),
       cancelOnError: true,
     );
@@ -149,17 +144,7 @@ class _SocksConnection {
 
   /// Runs the connection once it is open, until both sides are done.
   Future<void> _stream(SSHForwardChannel remote) async {
-    try {
-      // Pauses the remote while the client isn't reading.
-      await _client.addStream(remote.stream);
-      // The remote has no more to send, but may still be receiving.
-      await _client.close();
-    } catch (_) {
-      // The client left. Reading from it ends on its own, after what it sent.
-    }
-    // What the client sent still has to reach the remote.
-    await Future.any([forwardChannelSent(remote), remote.done])
-        .catchError((_) {});
+    await sendToSocket(_client, remote);
     await close();
   }
 

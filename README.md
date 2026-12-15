@@ -496,37 +496,54 @@ void main() async {
 }
 ```
 
-### Forward connections on local port 8080 to the server
+### Forward a local port through the server (`ssh -L` style)
 
 ```dart
 void main() async {
-  final serverSocket = await ServerSocket.bind('localhost', 8080);
-  await for (final socket in serverSocket) {
-    final forward = await client.forwardLocal('httpbin.org', 80);
-    forward.stream.cast<List<int>>().pipe(socket);
-    socket.cast<List<int>>().pipe(forward.sink);
-  }
+  final forward = await client.forwardLocalPort(
+    'httpbin.org',
+    80,
+    bindPort: 8080, // a free port if left out
+    onConnectionError: (error, stackTrace) => print('Failed: $error'),
+  );
+
+  print('Listening on ${forward.host}:${forward.port}');
 }
 ```
 
-### Forward connections to port 2222 on the server to local port 22
+Use `forwardLocalPortToUnix` to reach a Unix domain socket on the server, such
+as Docker's:
 
 ```dart
 void main() async {
-  final forward = await client.forwardRemote(port: 2222);
-
-  if (forward == null) {
-    print('Failed to forward remote port');
-    return;
-  }
-
-  await for (final connection in forward.connections) {
-    final socket = await Socket.connect('localhost', 22);
-    connection.stream.cast<List<int>>().pipe(socket);
-    socket.cast<List<int>>().pipe(connection.sink);
-  }
+  await client.forwardLocalPortToUnix('/var/run/docker.sock', bindPort: 2375);
 }
 ```
+
+### Forward a port on the server to this machine (`ssh -R` style)
+
+```dart
+void main() async {
+  final forward = await client.forwardRemotePort(
+    'localhost',
+    22,
+    bindPort: 2222, // the server picks a free port if left out
+    onConnectionError: (error, stackTrace) => print('Failed: $error'),
+  );
+
+  print('The server listens on ${forward.host}:${forward.port}');
+}
+```
+
+It throws `SSHForwardError` if the server refuses to listen.
+
+A connection that fails, such as one the target refuses, is reported to
+`onConnectionError` and does not affect the others. A forwarded port stays open
+until you `close()` it or the SSH connection ends; `done` tells when. These
+methods require `dart:io` and are not available on web runtimes.
+
+To handle each connection in your own code instead, use `forwardLocal`,
+`forwardLocalUnix` and `forwardRemote`, which give you the channels.
 
 ### Start a local SOCKS5 proxy through SSH (`ssh -D` style)
 
@@ -973,7 +990,9 @@ void main() async {
 - [example/example.dart](https://github.com/vicajilau/dartssh2/blob/main/example/example.dart)
 - [example/execute.dart](https://github.com/vicajilau/dartssh2/blob/main/example/execute.dart)
 - [example/forward_local.dart](https://github.com/vicajilau/dartssh2/blob/main/example/forward_local.dart)
+- [example/forward_local_unix.dart](https://github.com/vicajilau/dartssh2/blob/main/example/forward_local_unix.dart)
 - [example/forward_remote.dart](https://github.com/vicajilau/dartssh2/blob/main/example/forward_remote.dart)
+- [example/forward_dynamic.dart](https://github.com/vicajilau/dartssh2/blob/main/example/forward_dynamic.dart)
 - [example/known_hosts.dart](https://github.com/vicajilau/dartssh2/blob/main/example/known_hosts.dart)
 - [example/pubkey.dart](https://github.com/vicajilau/dartssh2/blob/main/example/pubkey.dart)
 - [example/shell.dart](https://github.com/vicajilau/dartssh2/blob/main/example/shell.dart)
