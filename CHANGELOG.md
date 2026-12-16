@@ -1,4 +1,4 @@
-## Unreleased
+## [4.5.0] - 2026-12-16
 
 - Fixed `SSHRemoteForward.close()` ending the whole SSH connection if the server was sending a new connection at that moment. [#287](https://github.com/vicajilau/dartssh2/pull/287)
 - Fixed `SSHRemoteForward.connections` never ending when the SSH connection did, or after `cancelForwardRemote`. [#287](https://github.com/vicajilau/dartssh2/pull/287)
