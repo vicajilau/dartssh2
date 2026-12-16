@@ -535,8 +535,12 @@ class SSHClient {
   /// `null` when the server sent no EXT_INFO or omitted the extension.
   List<String>? get serverSigAlgs => _transport.serverSigAlgs;
 
-  /// Request connections to a port on the other side be forwarded to the local
-  /// side.
+  /// Asks the server to listen on a port, and gives its connections in
+  /// [SSHRemoteForward.connections], to handle each one yourself. Use
+  /// [forwardRemotePort] to forward them to a port on this side, like `ssh -R`.
+  ///
+  /// Returns null if the server refuses.
+  ///
   /// Set [host] to null to listen on all interfaces, `"0.0.0.0"` to
   /// listen on all IPv4 interfaces, `"::"` to listen on all IPv6 interfaces,
   /// and `"localhost"` to listen on the loopback interface on all protocols.
@@ -574,7 +578,7 @@ class SSHClient {
   }
 
   /// Cancel a previous request to forward connections to a port on the other
-  /// side. Returns [true] if successful, [false] otherwise.
+  /// side. Returns `true` if successful, `false` otherwise.
   /// See also: [forwardRemote].
   Future<bool> cancelForwardRemote(SSHRemoteForward forward) async {
     await _authenticated.future;
@@ -595,9 +599,12 @@ class SSHClient {
     return true;
   }
 
-  /// Forward connections to a [localHost]:[localPort] to [remoteHost]:[remotePort]
-  /// [localHost] and [localPort] are only required by the protocol and do not
-  /// need to be specified in most cases.
+  /// Opens a channel to [remoteHost]:[remotePort] as seen from the server, for
+  /// a single connection. Use [forwardLocalPort] to listen on a local port and
+  /// forward its connections, like `ssh -L`.
+  ///
+  /// [localHost] and [localPort] tell the server where the connection comes
+  /// from. The protocol requires them, but they seldom matter.
   Future<SSHForwardChannel> forwardLocal(
     String remoteHost,
     int remotePort, {
@@ -775,10 +782,10 @@ class SSHClient {
     }
   }
 
-  /// Forward local connections to a remote Unix domain socket at [remoteSocketPath] on the
-  /// remote side via a `direct-streamlocal@openssh.com` channel.
-  ///
-  /// This is the equivalent of `ssh -L localPort:remoteSocketPath`.
+  /// Opens a channel to the Unix domain socket at [remoteSocketPath] on the
+  /// server, for a single connection, with OpenSSH's
+  /// `direct-streamlocal@openssh.com`. Use [forwardLocalPortToUnix] to listen on
+  /// a local port and forward its connections, like `ssh -L`.
   Future<SSHForwardChannel> forwardLocalUnix(
     String remoteSocketPath,
   ) async {
@@ -2210,11 +2217,17 @@ class SSHClientTestHooks {
       );
 }
 
+/// A port the server listens on for this client, from
+/// [SSHClient.forwardRemote].
 class SSHRemoteForward {
+  /// The host or interface the server was asked to listen on.
   final String host;
 
+  /// The port the server listens on.
   final int port;
 
+  /// Decides which connections to accept, given the host and port the server
+  /// took them on, not where they come from. Accepts them all if null.
   final SSHRemoteConnectionFilter? filter;
 
   SSHRemoteForward(this._client, this.host, this.port, this.filter);
@@ -2223,8 +2236,10 @@ class SSHRemoteForward {
 
   final _connections = StreamController<SSHForwardChannel>();
 
+  /// The connections the server accepts, each as a channel.
   Stream<SSHForwardChannel> get connections => _connections.stream;
 
+  /// Asks the server to stop listening. Open connections are not closed.
   void close() {
     _connections.close();
     // Fails if the connection has ended, and the server's port with it.
