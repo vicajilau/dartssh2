@@ -90,7 +90,7 @@ class _LocalPortForward extends _PortForward {
         socket.remotePort,
       );
       if (isClosed) return;
-      await tunnel.run(socket, channel);
+      await joinSocket(socket, channel);
     });
   }
 
@@ -124,7 +124,7 @@ class _RemotePortForward extends _PortForward {
       tunnel.channel = channel;
       final socket = tunnel.socket = await _connect();
       if (isClosed) return;
-      await tunnel.run(socket, channel);
+      await joinSocket(socket, channel);
     });
   }
 

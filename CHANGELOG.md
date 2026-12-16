@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Fixed `SSHClient.forwardDynamic` holding a whole upload in memory when the server was slower than its client. [#285](https://github.com/vicajilau/dartssh2/pull/285)
+- Fixed `SSHClient.forwardDynamic` leaving a channel open on the server when it opened after `connectTimeout`. [#285](https://github.com/vicajilau/dartssh2/pull/285)
 - Added `SSHClient.forwardLocalPort`, `forwardLocalPortToUnix` and `forwardRemotePort`, to forward a whole port as `ssh -L` and `ssh -R` do. Each connection is handled for you, and a failed one goes to `onConnectionError` without affecting the rest. [#284](https://github.com/vicajilau/dartssh2/pull/284)
 - Added `SSHDynamicForward.done`, which completes when the proxy has closed. [#284](https://github.com/vicajilau/dartssh2/pull/284)
 - Fixed an `SSHStateError` that the app could not catch when `SSHRemoteForward.close()` was called after the connection had ended. [#284](https://github.com/vicajilau/dartssh2/pull/284)

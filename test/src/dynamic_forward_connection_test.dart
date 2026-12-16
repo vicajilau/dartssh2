@@ -82,31 +82,26 @@ void main() {
       await start();
       final client = await _SocksClient.connect(forward.port);
       final remote = remotes.single;
-      client.socket.add(Uint8List(4 * mib));
-      await client.socket.flush();
-      // A socket drops what is unread when a write to it fails.
-      await until(() => remote.channel.given == 4 * mib);
+      final size = await client.sendMoreThan(remote);
       client.socket.destroy();
 
       for (var i = 0; i < 5; i++) {
         await remote.send(100);
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
-      expect(remote.received, lessThan(4 * mib));
+      expect(remote.received, lessThan(size));
       expect(remote.closed, isFalse);
 
       remote.read();
       await until(() => remote.closed);
-      expect(remote.received, 4 * mib);
+      expect(remote.received, size);
     });
 
     test('arrives whole from a client that resets the connection', () async {
       await start();
       final client = await _SocksClient.connect(forward.port);
       final remote = remotes.single;
-      client.socket.add(Uint8List(4 * mib));
-      await client.socket.flush();
-      await until(() => remote.channel.given == 4 * mib);
+      final size = await client.sendMoreThan(remote);
       // Leaving with data unread resets the connection.
       client.pause();
       await remote.send(mib);
@@ -118,7 +113,42 @@ void main() {
       // The channel closes after it, though the remote goes on.
       remote.read();
       await until(() => remote.closed);
-      expect(remote.received, 4 * mib);
+      expect(remote.received, size);
+    });
+
+    test('waits for a remote that is not reading', () async {
+      const size = 100;
+      await start();
+      final client = await _SocksClient.connect(forward.port);
+      final remote = remotes.single;
+      var sent = 0;
+      unawaited(() async {
+        for (; sent < size; sent++) {
+          client.socket.add(Uint8List(mib));
+          await client.socket.flush();
+        }
+        await client.socket.close();
+      }());
+      await settled(() => sent);
+      // What the sockets hold, not all of it in memory.
+      expect(sent, lessThan(30));
+
+      remote.read();
+      await until(() => remote.receivedEOF);
+      expect(remote.received, size * mib);
+    });
+
+    test('starts with what the client sent along with its request', () async {
+      await start();
+      final socket = await Socket.connect('127.0.0.1', forward.port);
+      addTearDown(socket.destroy);
+      socket.add([5, 1, 0, 5, 1, 0, 1, 127, 0, 0, 1, 0, 80, 1, 2, 3]);
+      await until(() => remotes.isNotEmpty);
+      await until(() => remotes.single.received == 3);
+      socket.add([4, 5]);
+      unawaited(socket.close());
+      await until(() => remotes.single.receivedEOF);
+      expect(remotes.single.received, 5);
     });
 
     test('arrives whole when the remote has nothing more to send', () async {
@@ -185,6 +215,51 @@ void main() {
       expect((await _SocksClient.connect(forward.port)).reply, 0);
       expect((await _SocksClient.connect(forward.port)).reply, isNot(0));
     });
+  });
+
+  test('a dial that throws at once is answered', () async {
+    final forward = await startDynamicForward(
+      bindHost: '127.0.0.1',
+      bindPort: 0,
+      options: const SSHDynamicForwardOptions(),
+      dial: (_, __) => throw StateError('Not connected'),
+    );
+    addTearDown(forward.close);
+    final client = await _SocksClient.connect(forward.port);
+    expect(client.reply, 4); // host unreachable
+    await client.ended;
+  });
+
+  test('a channel that opens after connectTimeout is closed', () async {
+    final channel = Completer<SSHForwardChannel>();
+    final forward = await startDynamicForward(
+      bindHost: '127.0.0.1',
+      bindPort: 0,
+      options: const SSHDynamicForwardOptions(
+        connectTimeout: Duration(milliseconds: 10),
+      ),
+      dial: (_, __) => channel.future,
+    );
+    addTearDown(forward.close);
+    final client = await _SocksClient.connect(forward.port);
+    expect(client.reply, isNot(0));
+
+    final remote = TestRemote();
+    addTearDown(remote.controller.destroy);
+    channel.complete(remote.channel);
+    await until(() => remote.closed);
+  });
+
+  test('close() ends a client whose upload is waiting', () async {
+    await start();
+    final client = await _SocksClient.connect(forward.port);
+    client.socket.add(Uint8List(50 * mib));
+    await until(() => remotes.single.channel.given > 0);
+    await settled(() => remotes.single.channel.given);
+
+    await forward.close().timeout(const Duration(seconds: 5));
+    expect(remotes.single.closed, isTrue);
+    await client.ended;
   });
 
   test('close() ends a client that does not read what it was sent', () async {
@@ -314,6 +389,18 @@ class _SocksClient {
     socket.add([5, 1, 0, 1, 127, 0, 0, 1, 0, 80]); // CONNECT 127.0.0.1:80
     await client._replied.future.timeout(const Duration(seconds: 5));
     return client;
+  }
+
+  /// Sends more than [remote] takes without reading, and waits for the proxy
+  /// to have read it: what it hasn't when the client leaves may be lost.
+  Future<int> sendMoreThan(TestRemote remote) async {
+    // The first leaves room for the proxy to go on and read the second.
+    for (final size in const [60000, 16384]) {
+      final given = remote.channel.given + size;
+      socket.add(Uint8List(size));
+      await until(() => remote.channel.given == given);
+    }
+    return remote.channel.given;
   }
 
   int get reply => _received.toBytes()[3];
