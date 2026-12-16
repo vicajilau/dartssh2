@@ -562,6 +562,9 @@ class SSHClient {
       SSH_Message_Global_Request.tcpipForward(host, port),
     );
 
+    // The connection may have ended since the server replied.
+    _terminalState.throwIfTerminated();
+
     if (reply is SSH_Message_Request_Failure) return null;
 
     if (reply is! SSH_Message_Request_Success) {
@@ -584,6 +587,7 @@ class SSHClient {
     await _authenticated.future;
 
     if (!_remoteForwards.remove(forward)) return false;
+    forward._connections.close();
 
     final reply = await _sendGlobalRequest(
       SSH_Message_Global_Request.cancelTcpipForward(
@@ -1240,6 +1244,10 @@ class SSHClient {
     _terminatePendingOperations(terminalError, stackTrace);
 
     _closePortForwards();
+    for (final forward in _remoteForwards) {
+      forward._connections.close();
+    }
+    _remoteForwards.clear();
 
     try {
       _closeChannels(terminalError, stackTrace);
@@ -1734,7 +1742,11 @@ class SSHClient {
   /// Finds a remote forward that matches the given host and port.
   SSHRemoteForward? _findRemoteForward(String host, int port) {
     final result = _remoteForwards.where(
-      (forward) => forward.host == host && forward.port == port,
+      (forward) =>
+          forward.host == host &&
+          forward.port == port &&
+          // Until the server is told to stop, it goes on sending them.
+          !forward._connections.isClosed,
     );
     return result.isEmpty ? null : result.first;
   }
@@ -2237,6 +2249,8 @@ class SSHRemoteForward {
   final _connections = StreamController<SSHForwardChannel>();
 
   /// The connections the server accepts, each as a channel.
+  ///
+  /// Ends when this is closed or cancelled, and when the SSH connection ends.
   Stream<SSHForwardChannel> get connections => _connections.stream;
 
   /// Asks the server to stop listening. Open connections are not closed.
