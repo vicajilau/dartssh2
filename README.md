@@ -26,7 +26,7 @@ SSH and SFTP client written in pure Dart, aiming to be feature-rich as well as e
 -  **SSH Session**: Executing commands, spawning shells, setting environment variables, pseudo terminals, etc.
 -  **Authentication**: Supports password, in-memory private keys (`SSHKeyPair`), OpenSSH user certificates (`SSHCertificateIdentity`), external asynchronous identities (`SSHIdentity` for Secure Enclave, YubiKey/FIDO2, smart cards, OS agents), RFC 4252 §7.8 public-key probing, RFC 4252 §9 hostbased authentication, and keyboard-interactive authentication.
 -  **Host key verification**: Checks the server's host key against an OpenSSH `known_hosts` file as `ssh` does (`SSHKnownHosts`), including hashed names, `@revoked` keys and host certificates trusted through `@cert-authority` lines, or through your own callback. See [Verify the host key](#verify-the-host-key).
--  **Forwarding**: Supports local forwarding, remote forwarding, and dynamic forwarding (SOCKS5 CONNECT).
+-  **Forwarding**: Forwards local and remote ports as `ssh -L` and `ssh -R` do, also to a Unix domain socket on the server, and runs a SOCKS5 proxy as `ssh -D` does. Single channels can be opened too, such as to [connect through a jump server](#connect-through-a-jump-server).
 -  **SFTP**: Supports all operations defined in [SFTPv3 protocol](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02) including upload, download, list, link, remove, rename, etc.
 -  **Non-blocking Key Exchange**: Automatically offloads heavy key exchange calculations (X25519, NIST Curves, DH) to background isolates on supported VM platforms, preventing the main UI thread from freezing during connection.
 
@@ -273,7 +273,7 @@ pair of both ends, see [`tool/ws_bridge.dart`](tool/ws_bridge.dart) and the
 socket in
 [`test/src/integration/web_interop_test.dart`](test/src/integration/web_interop_test.dart).
 
-Two things are not available in a browser:
+Three things are not available in a browser:
 
 - `chacha20-poly1305@openssh.com`, because PointyCastle's Poly1305 needs
   full-width 64-bit integers. In a browser it sits third in the default
@@ -282,6 +282,10 @@ Two things are not available in a browser:
 - `SftpFile.downloadToRandomAccess`, which takes a `dart:io`
   `RandomAccessFile`, and there is no local file to hand it. Use
   `SftpFile.downloadTo`, which takes a sink, or `SftpFile.read`.
+- Listening on a port or connecting to one, as `forwardLocalPort`,
+  `forwardLocalPortToUnix`, `forwardRemotePort` and `forwardDynamic` do. Use
+  `forwardLocal`, `forwardLocalUnix` and `forwardRemote`, which give you the
+  channels.
 
 Ciphers run in pure Dart in a browser, which is fine for a terminal but slow
 for large transfers. AES-GCM, the default there, handles about 0.7 MiB/s,
@@ -789,7 +793,6 @@ void main() async {
   print(utf8.decode(await client.run('hostname'))); // -> hostname of  <target server>
 }
 ```
-}
 
 
 ## SFTP
@@ -996,6 +999,7 @@ void main() async {
 - [example/known_hosts.dart](https://github.com/vicajilau/dartssh2/blob/main/example/known_hosts.dart)
 - [example/pubkey.dart](https://github.com/vicajilau/dartssh2/blob/main/example/pubkey.dart)
 - [example/shell.dart](https://github.com/vicajilau/dartssh2/blob/main/example/shell.dart)
+- [example/ssh_http.dart](https://github.com/vicajilau/dartssh2/blob/main/example/ssh_http.dart)
 - [example/ssh_jump.dart](https://github.com/vicajilau/dartssh2/blob/main/example/ssh_jump.dart)
 
 ### SFTP:
@@ -1003,6 +1007,7 @@ void main() async {
 - [example/sftp_list.dart](https://github.com/vicajilau/dartssh2/blob/main/example/sftp_list.dart)
 - [example/sftp_stat.dart](https://github.com/vicajilau/dartssh2/blob/main/example/sftp_stat.dart)
 - [example/sftp_upload.dart](https://github.com/vicajilau/dartssh2/blob/main/example/sftp_upload.dart)
+- [example/sftp_write.dart](https://github.com/vicajilau/dartssh2/blob/main/example/sftp_write.dart)
 - [example/sftp_filetype.dart](https://github.com/vicajilau/dartssh2/blob/main/example/sftp_filetype.dart)
 
 
