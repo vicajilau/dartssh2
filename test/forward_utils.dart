@@ -173,6 +173,8 @@ class FakeSSHSocket implements SSHSocket {
 
   void fail(Object error) => _inputController.addError(error);
 
+  void receive(Uint8List data) => _inputController.add(data);
+
   @override
   Stream<Uint8List> get stream => _inputController.stream;
 
