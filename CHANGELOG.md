@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Fixed `SSHRemoteForward.close()` ending the whole SSH connection if the server was sending a new connection at that moment. [#287](https://github.com/vicajilau/dartssh2/pull/287)
+- Fixed `SSHRemoteForward.connections` never ending when the SSH connection did, or after `cancelForwardRemote`. [#287](https://github.com/vicajilau/dartssh2/pull/287)
 - Documented which methods forward a whole port and which open a single channel, and that port forwarding is not available in a browser. [#286](https://github.com/vicajilau/dartssh2/pull/286)
 - Fixed `SSHClient.forwardDynamic` holding a whole upload in memory when the server was slower than its client. [#285](https://github.com/vicajilau/dartssh2/pull/285)
 - Fixed `SSHClient.forwardDynamic` leaving a channel open on the server when it opened after `connectTimeout`. [#285](https://github.com/vicajilau/dartssh2/pull/285)
