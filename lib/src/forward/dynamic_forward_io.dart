@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dartssh2/src/forward/socket_tunnel_io.dart';
 import 'package:dartssh2/src/forward/ssh_forward.dart';
 
 /// Callback invoked to dial an SSH forwarded channel to a target [host] and [port].
@@ -28,13 +29,15 @@ Future<SSHDynamicForward> startDynamicForward({
   );
 }
 
-class _SSHDynamicForwardImpl implements SSHDynamicForward {
+class _SSHDynamicForwardImpl extends PortForwardBase
+    implements SSHDynamicForward {
   _SSHDynamicForwardImpl(
     this._server, {
     required this.options,
     required this.filter,
     required this.dial,
-  }) {
+  })  : host = _server.address.host,
+        port = _server.port {
     _serverSub = _server.listen(_handleClient);
   }
 
@@ -44,19 +47,16 @@ class _SSHDynamicForwardImpl implements SSHDynamicForward {
   final SSHDynamicDial dial;
   late final StreamSubscription<Socket> _serverSub;
   final _connections = <_SocksConnection>{};
-  bool _closed = false;
+
+  // Read once, as a closed server has neither.
+  @override
+  final String host;
 
   @override
-  String get host => _server.address.host;
-
-  @override
-  int get port => _server.port;
-
-  @override
-  bool get isClosed => _closed;
+  final int port;
 
   void _handleClient(Socket client) {
-    if (_closed) {
+    if (isClosed) {
       client.destroy();
       return;
     }
@@ -76,10 +76,7 @@ class _SSHDynamicForwardImpl implements SSHDynamicForward {
   }
 
   @override
-  Future<void> close() async {
-    if (_closed) return;
-    _closed = true;
-
+  Future<void> shutDown() async {
     await _serverSub.cancel();
     await _server.close();
 
@@ -113,17 +110,29 @@ class _SocksConnection {
 
   SSHForwardChannel? _remote;
   StreamSubscription<List<int>>? _clientSub;
-  StreamSubscription<Uint8List>? _remoteSub;
+
+  /// What the client sends once connected. Pauses the client while the remote
+  /// isn't reading.
+  late final _upload = StreamController<List<int>>(
+    sync: true,
+    onPause: () => _clientSub?.pause(),
+    onResume: () => _clientSub?.resume(),
+  );
   Timer? _handshakeTimer;
   bool _closed = false;
   bool _dialing = false;
   _SocksState _state = _SocksState.greeting;
 
   void start() {
+    // A failed write ends joinSocket(), or came too late to matter.
+    _client.done.ignore();
+
     _clientSub = _client.listen(
       _onClientData,
       onDone: _handleClientEOF,
-      onError: (_, __) => close(),
+      // A reset. What the client sent before it still has to be sent on, and
+      // joinSocket() notices by itself.
+      onError: (_, __) => _handleClientEOF(),
       cancelOnError: true,
     );
 
@@ -135,20 +144,16 @@ class _SocksConnection {
 
   void _handleClientEOF() {
     if (_state == _SocksState.streaming) {
-      _remote?.sink.close();
-      _clientSub?.cancel();
+      _upload.close();
     } else {
       close();
     }
   }
 
-  void _handleRemoteEOF() {
-    if (_state == _SocksState.streaming) {
-      _client.destroy();
-      _remoteSub?.cancel();
-    } else {
-      close();
-    }
+  /// Runs the connection once it is open, until both sides are done.
+  Future<void> _stream(SSHForwardChannel remote) async {
+    await joinSocket(_client, remote, input: _upload.stream);
+    await close();
   }
 
   Future<void> close() async {
@@ -156,7 +161,6 @@ class _SocksConnection {
     _closed = true;
 
     await _clientSub?.cancel();
-    await _remoteSub?.cancel();
     _handshakeTimer?.cancel();
 
     _remote?.destroy();
@@ -169,7 +173,7 @@ class _SocksConnection {
     if (_closed) return;
 
     if (_state == _SocksState.streaming) {
-      _remote?.sink.add(chunk);
+      _upload.add(chunk);
       return;
     }
 
@@ -211,11 +215,12 @@ class _SocksConnection {
       _handshakeTimer?.cancel();
       _handshakeTimer = null;
 
+      final dialing = Future.sync(() => dial(target.host, target.port));
       try {
-        _remote = await dial(target.host, target.port).timeout(
-          options.connectTimeout,
-        );
+        _remote = await dialing.timeout(options.connectTimeout);
       } catch (_) {
+        // It may still open after the timeout.
+        dialing.then((channel) => channel.destroy()).ignore();
         _sendReply(_SocksReply.hostUnreachable);
         _dialing = false;
         await close();
@@ -230,20 +235,14 @@ class _SocksConnection {
         return;
       }
 
-      _remoteSub = _remote!.stream.listen(
-        _client.add,
-        onDone: _handleRemoteEOF,
-        onError: (_, __) => close(),
-        cancelOnError: true,
-      );
-
       _sendReply(_SocksReply.succeeded);
       _state = _SocksState.streaming;
 
       final pending = _buffer.takeAll();
       if (pending.isNotEmpty) {
-        _remote!.sink.add(pending);
+        _upload.add(pending);
       }
+      unawaited(_stream(_remote!));
     }
   }
 

@@ -1,3 +1,22 @@
+## [4.5.0] - 2026-12-16
+
+- Fixed `SSHRemoteForward.close()` ending the whole SSH connection if the server was sending a new connection at that moment. [#287](https://github.com/vicajilau/dartssh2/pull/287)
+- Fixed `SSHRemoteForward.connections` never ending when the SSH connection did, or after `cancelForwardRemote`. [#287](https://github.com/vicajilau/dartssh2/pull/287)
+- Documented which methods forward a whole port and which open a single channel, and that port forwarding is not available in a browser. [#286](https://github.com/vicajilau/dartssh2/pull/286)
+- Fixed `SSHClient.forwardDynamic` holding a whole upload in memory when the server was slower than its client. [#285](https://github.com/vicajilau/dartssh2/pull/285)
+- Fixed `SSHClient.forwardDynamic` leaving a channel open on the server when it opened after `connectTimeout`. [#285](https://github.com/vicajilau/dartssh2/pull/285)
+- Added `SSHClient.forwardLocalPort`, `forwardLocalPortToUnix` and `forwardRemotePort`, to forward a whole port as `ssh -L` and `ssh -R` do. Each connection is handled for you, and a failed one goes to `onConnectionError` without affecting the rest. [#284](https://github.com/vicajilau/dartssh2/pull/284)
+- Added `SSHDynamicForward.done`, which completes when the proxy has closed. [#284](https://github.com/vicajilau/dartssh2/pull/284)
+- Fixed an `SSHStateError` that the app could not catch when `SSHRemoteForward.close()` was called after the connection had ended. [#284](https://github.com/vicajilau/dartssh2/pull/284)
+- Fixed `SSHClient.forwardDynamic` staying open after the SSH connection ended. It now closes by itself, and calling `forwardDynamic` once the connection has ended throws `SSHStateError`. [#283](https://github.com/vicajilau/dartssh2/pull/283)
+
+## [4.4.1] - 2026-12-15
+
+- Fixed `SSHClient.forwardDynamic` cutting off large downloads and, when the server ended its side first, uploads. It also refused every connection once `maxConnections` had been opened, even if they had finished. [#282](https://github.com/vicajilau/dartssh2/pull/282)
+- Fixed a `SocketException` that the app could not catch when a client of `SSHClient.forwardDynamic` left early, which also kept its connection open on the server. [#282](https://github.com/vicajilau/dartssh2/pull/282)
+- Fixed `SSHClient.forwardDynamic` holding a whole download in memory when its client was slower than the server. [#282](https://github.com/vicajilau/dartssh2/pull/282)
+- Fixed a `SocketException` that the app could not catch when the server closed the connection during the handshake. `SSHClient.close()` no longer throws if the socket fails while closing. [#281](https://github.com/vicajilau/dartssh2/pull/281)
+
 ## [4.4.0] - 2026-12-12
 
 - Documented how to check host keys in common setups: through a jump server, without a user to ask, and in a Flutter or web app, with a new `example/known_hosts.dart`. [#279](https://github.com/vicajilau/dartssh2/pull/279)

@@ -4,6 +4,9 @@ import 'dart:typed_data';
 
 import 'package:dartssh2/src/http/http_client.dart';
 import 'package:dartssh2/src/sftp/sftp_client.dart';
+import 'package:dartssh2/src/forward/port_forward_stub.dart'
+    if (dart.library.io) 'package:dartssh2/src/forward/port_forward_io.dart';
+import 'package:dartssh2/src/forward/port_forward_types.dart';
 import 'package:dartssh2/src/forward/dynamic_forward.dart';
 import 'package:dartssh2/src/ssh_algorithm.dart';
 import 'package:dartssh2/src/ssh_agent.dart';
@@ -489,6 +492,9 @@ class SSHClient {
 
   final _remoteForwards = <SSHRemoteForward>{};
 
+  /// The forwards listening on a port, to close with the connection.
+  final _portForwards = <SSHPortForward>{};
+
   late final _keepAlive = keepAliveInterval != null
       ? SSHKeepAlive(ping: ping, interval: keepAliveInterval!)
       : null;
@@ -529,8 +535,12 @@ class SSHClient {
   /// `null` when the server sent no EXT_INFO or omitted the extension.
   List<String>? get serverSigAlgs => _transport.serverSigAlgs;
 
-  /// Request connections to a port on the other side be forwarded to the local
-  /// side.
+  /// Asks the server to listen on a port, and gives its connections in
+  /// [SSHRemoteForward.connections], to handle each one yourself. Use
+  /// [forwardRemotePort] to forward them to a port on this side, like `ssh -R`.
+  ///
+  /// Returns null if the server refuses.
+  ///
   /// Set [host] to null to listen on all interfaces, `"0.0.0.0"` to
   /// listen on all IPv4 interfaces, `"::"` to listen on all IPv6 interfaces,
   /// and `"localhost"` to listen on the loopback interface on all protocols.
@@ -552,6 +562,9 @@ class SSHClient {
       SSH_Message_Global_Request.tcpipForward(host, port),
     );
 
+    // The connection may have ended since the server replied.
+    _terminalState.throwIfTerminated();
+
     if (reply is SSH_Message_Request_Failure) return null;
 
     if (reply is! SSH_Message_Request_Success) {
@@ -568,12 +581,13 @@ class SSHClient {
   }
 
   /// Cancel a previous request to forward connections to a port on the other
-  /// side. Returns [true] if successful, [false] otherwise.
+  /// side. Returns `true` if successful, `false` otherwise.
   /// See also: [forwardRemote].
   Future<bool> cancelForwardRemote(SSHRemoteForward forward) async {
     await _authenticated.future;
 
     if (!_remoteForwards.remove(forward)) return false;
+    forward._connections.close();
 
     final reply = await _sendGlobalRequest(
       SSH_Message_Global_Request.cancelTcpipForward(
@@ -589,9 +603,12 @@ class SSHClient {
     return true;
   }
 
-  /// Forward connections to a [localHost]:[localPort] to [remoteHost]:[remotePort]
-  /// [localHost] and [localPort] are only required by the protocol and do not
-  /// need to be specified in most cases.
+  /// Opens a channel to [remoteHost]:[remotePort] as seen from the server, for
+  /// a single connection. Use [forwardLocalPort] to listen on a local port and
+  /// forward its connections, like `ssh -L`.
+  ///
+  /// [localHost] and [localPort] tell the server where the connection comes
+  /// from. The protocol requires them, but they seldom matter.
   Future<SSHForwardChannel> forwardLocal(
     String remoteHost,
     int remotePort, {
@@ -615,6 +632,8 @@ class SSHClient {
   /// is supported. Use [filter] to optionally deny specific target
   /// destinations. Use [options] to tune timeouts and connection limits.
   ///
+  /// The server closes by itself when the SSH connection ends.
+  ///
   /// Not supported on platforms without `dart:io`.
   Future<SSHDynamicForward> forwardDynamic({
     String bindHost = '127.0.0.1',
@@ -623,19 +642,154 @@ class SSHClient {
     SSHDynamicConnectionFilter? filter,
   }) async {
     await _authenticated.future;
-    return startDynamicForward(
+    _terminalState.throwIfTerminated();
+    final forward = await startDynamicForward(
       bindHost: bindHost,
       bindPort: bindPort,
       options: options,
       filter: filter,
       dial: forwardLocal,
     );
+    return _closeWithConnection(forward);
   }
 
-  /// Forward local connections to a remote Unix domain socket at [remoteSocketPath] on the
-  /// remote side via a `direct-streamlocal@openssh.com` channel.
+  T _closeWithConnection<T extends SSHPortForward>(T forward) {
+    _portForwards.add(forward);
+    forward.done.whenComplete(() => _portForwards.remove(forward)).ignore();
+    // The connection may have ended while the port was being bound.
+    if (_terminalState.isTerminated) forward.close().ignore();
+    return forward;
+  }
+
+  /// Listens on [bindHost]:[bindPort], and forwards each connection to
+  /// [remoteHost]:[remotePort] as seen from the server, like
+  /// `ssh -L bindPort:remoteHost:remotePort`.
   ///
-  /// This is the equivalent of `ssh -L localPort:remoteSocketPath`.
+  /// Listens on a free port if [bindPort] is null; see [SSHPortForward.port].
+  ///
+  /// A connection that fails, such as one the target refuses, is closed
+  /// without affecting the others, and reported to [onConnectionError].
+  ///
+  /// The forward closes by itself when the SSH connection ends. Use
+  /// [forwardLocal] to open a single channel instead.
+  ///
+  /// Not supported on platforms without `dart:io`.
+  Future<SSHPortForward> forwardLocalPort(
+    String remoteHost,
+    int remotePort, {
+    String bindHost = '127.0.0.1',
+    int? bindPort,
+    SSHForwardErrorHandler? onConnectionError,
+  }) {
+    return _forwardLocalPort(
+      bindHost,
+      bindPort,
+      onConnectionError,
+      (originHost, originPort) => forwardLocal(
+        remoteHost,
+        remotePort,
+        localHost: originHost,
+        localPort: originPort,
+      ),
+    );
+  }
+
+  /// Like [forwardLocalPort], but to the Unix domain socket at
+  /// [remoteSocketPath] on the server, like
+  /// `ssh -L bindPort:remoteSocketPath`.
+  Future<SSHPortForward> forwardLocalPortToUnix(
+    String remoteSocketPath, {
+    String bindHost = '127.0.0.1',
+    int? bindPort,
+    SSHForwardErrorHandler? onConnectionError,
+  }) {
+    return _forwardLocalPort(
+      bindHost,
+      bindPort,
+      onConnectionError,
+      (_, __) => forwardLocalUnix(remoteSocketPath),
+    );
+  }
+
+  Future<SSHPortForward> _forwardLocalPort(
+    String bindHost,
+    int? bindPort,
+    SSHForwardErrorHandler? onConnectionError,
+    LocalPortForwardDial dial,
+  ) async {
+    await _authenticated.future;
+    _terminalState.throwIfTerminated();
+    return _closeWithConnection(
+      await startLocalPortForward(
+        bindHost: bindHost,
+        bindPort: bindPort,
+        dial: dial,
+        onConnectionError: onConnectionError,
+      ),
+    );
+  }
+
+  /// Has the server listen on [bindHost]:[bindPort], and forwards each
+  /// connection to [localHost]:[localPort] as seen from here, like
+  /// `ssh -R bindPort:localHost:localPort`.
+  ///
+  /// The server picks a free port if [bindPort] is null; see
+  /// [SSHPortForward.port]. Set [bindHost] to `''` to listen on all its
+  /// interfaces, which OpenSSH only does with `GatewayPorts` enabled.
+  ///
+  /// Throws [SSHForwardError] if the server refuses.
+  ///
+  /// A connection that fails, such as one nothing accepts here, is closed
+  /// without affecting the others, and reported to [onConnectionError].
+  ///
+  /// The forward closes by itself when the SSH connection ends. Use
+  /// [forwardRemote] to handle the connections yourself instead.
+  ///
+  /// Not supported on platforms without `dart:io`.
+  Future<SSHPortForward> forwardRemotePort(
+    String localHost,
+    int localPort, {
+    String bindHost = 'localhost',
+    int? bindPort,
+    SSHForwardErrorHandler? onConnectionError,
+  }) async {
+    await _authenticated.future;
+    _terminalState.throwIfTerminated();
+    return _closeWithConnection(
+      await startRemotePortForward(
+        localHost: localHost,
+        localPort: localPort,
+        onConnectionError: onConnectionError,
+        request: () async {
+          final forward = await forwardRemote(host: bindHost, port: bindPort);
+          if (forward == null) {
+            throw SSHForwardError(
+              'The server refused to listen on $bindHost:${bindPort ?? 0}',
+            );
+          }
+          return (
+            host: forward.host,
+            port: forward.port,
+            connections: forward.connections,
+            cancel: () => _cancelRemotePort(forward),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _cancelRemotePort(SSHRemoteForward forward) async {
+    try {
+      await cancelForwardRemote(forward);
+    } catch (_) {
+      // The connection ended, and the server's port with it.
+    }
+  }
+
+  /// Opens a channel to the Unix domain socket at [remoteSocketPath] on the
+  /// server, for a single connection, with OpenSSH's
+  /// `direct-streamlocal@openssh.com`. Use [forwardLocalPortToUnix] to listen on
+  /// a local port and forward its connections, like `ssh -L`.
   Future<SSHForwardChannel> forwardLocalUnix(
     String remoteSocketPath,
   ) async {
@@ -987,6 +1141,8 @@ class SSHClient {
   Future<void> close() async {
     _handshakeTimeoutTimer?.cancel();
     _authTimeoutTimer?.cancel();
+    // First, so that they don't report what this ends as failed connections.
+    _closePortForwards();
     final error = SSHStateError('SSH client closed');
     _terminatePendingOperations(error);
     _closeChannels(error);
@@ -1087,10 +1243,22 @@ class SSHClient {
     final terminalError = error ?? SSHStateError('SSH connection closed');
     _terminatePendingOperations(terminalError, stackTrace);
 
+    _closePortForwards();
+    for (final forward in _remoteForwards) {
+      forward._connections.close();
+    }
+    _remoteForwards.clear();
+
     try {
       _closeChannels(terminalError, stackTrace);
     } catch (e) {
       printDebug?.call("SSHClient::_handleTransportClosed - error: $e");
+    }
+  }
+
+  void _closePortForwards() {
+    for (final forward in _portForwards.toList()) {
+      forward.close().ignore();
     }
   }
 
@@ -1574,7 +1742,11 @@ class SSHClient {
   /// Finds a remote forward that matches the given host and port.
   SSHRemoteForward? _findRemoteForward(String host, int port) {
     final result = _remoteForwards.where(
-      (forward) => forward.host == host && forward.port == port,
+      (forward) =>
+          forward.host == host &&
+          forward.port == port &&
+          // Until the server is told to stop, it goes on sending them.
+          !forward._connections.isClosed,
     );
     return result.isEmpty ? null : result.first;
   }
@@ -2057,11 +2229,17 @@ class SSHClientTestHooks {
       );
 }
 
+/// A port the server listens on for this client, from
+/// [SSHClient.forwardRemote].
 class SSHRemoteForward {
+  /// The host or interface the server was asked to listen on.
   final String host;
 
+  /// The port the server listens on.
   final int port;
 
+  /// Decides which connections to accept, given the host and port the server
+  /// took them on, not where they come from. Accepts them all if null.
   final SSHRemoteConnectionFilter? filter;
 
   SSHRemoteForward(this._client, this.host, this.port, this.filter);
@@ -2070,11 +2248,16 @@ class SSHRemoteForward {
 
   final _connections = StreamController<SSHForwardChannel>();
 
+  /// The connections the server accepts, each as a channel.
+  ///
+  /// Ends when this is closed or cancelled, and when the SSH connection ends.
   Stream<SSHForwardChannel> get connections => _connections.stream;
 
+  /// Asks the server to stop listening. Open connections are not closed.
   void close() {
     _connections.close();
-    _client.cancelForwardRemote(this);
+    // Fails if the connection has ended, and the server's port with it.
+    _client.cancelForwardRemote(this).ignore();
   }
 
   @override

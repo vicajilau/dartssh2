@@ -28,20 +28,45 @@ class SSHDynamicForwardOptions {
   }) : assert(maxConnections > 0, 'maxConnections must be greater than zero');
 }
 
-/// A local dynamic forwarding server (SOCKS5 CONNECT) managed by `SSHClient`.
-abstract class SSHDynamicForward {
-  /// Host/interface the local SOCKS server is bound to.
+/// Told of a forwarded connection that failed, such as one whose target
+/// refused it.
+typedef SSHForwardErrorHandler = void Function(
+  Object error,
+  StackTrace stackTrace,
+);
+
+/// A port whose connections `SSHClient` forwards, until it is closed or the
+/// SSH connection ends.
+abstract class SSHPortForward {
+  /// The host or interface that is listening: on this side, or on the server
+  /// for a remote forward.
   String get host;
 
-  /// Bound local port of the SOCKS server.
+  /// The port that is listening.
   int get port;
 
-  /// Whether this forwarder has already been closed.
+  /// Whether this has been closed, by [close] or with the SSH connection.
   bool get isClosed;
 
-  /// Stops accepting new SOCKS connections and closes active ones.
+  /// Completes when this has closed, by [close] or with the SSH connection.
+  Future<void> get done;
+
+  /// Stops accepting connections and ends the open ones.
   Future<void> close();
 }
+
+/// A local dynamic forwarding server (SOCKS5 CONNECT) managed by `SSHClient`.
+abstract class SSHDynamicForward implements SSHPortForward {}
+
+final _sent = Expando<Future<void>>();
+
+/// Completes once [channel]'s sink is closed and all it was given has been
+/// sent, which may have to wait for the remote to make room for it.
+///
+/// For port forwarding, and not exported. A channel of another class only
+/// tells when it is done.
+Future<void> forwardChannelSent(SSHForwardChannel channel) =>
+    _sent[channel] ?? channel.done;
 
 /// Adapts an [SSHChannel] to behave as an [SSHSocket].
 class SSHForwardChannel implements SSHSocket {
@@ -49,7 +74,7 @@ class SSHForwardChannel implements SSHSocket {
 
   /// Creates an [SSHForwardChannel] wrapping an underlying [_channel].
   SSHForwardChannel(this._channel) {
-    _sinkController.stream
+    _sent[this] = _sinkController.stream
         .map((data) => data is Uint8List ? data : Uint8List.fromList(data))
         .map((data) => SSHChannelData(data))
         .pipe(_channel.sink);

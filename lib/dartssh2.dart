@@ -13,7 +13,7 @@ export 'src/ssh_signal.dart';
 export 'src/ssh_transport.dart' hide SSHTransportTestHooks, transportTestHooks;
 export 'src/ssh_userauth.dart';
 
-export 'src/forward/ssh_forward.dart';
+export 'src/forward/ssh_forward.dart' hide forwardChannelSent;
 export 'src/forward/dynamic_forward.dart';
 export 'src/socket/ssh_socket.dart';
 

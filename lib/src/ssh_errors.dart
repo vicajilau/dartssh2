@@ -127,6 +127,14 @@ class SSHChannelRequestError with SSHMessageError implements SSHError {
   SSHChannelRequestError(this.message);
 }
 
+/// The server refused to listen on a port for the client.
+class SSHForwardError with SSHMessageError implements SSHError {
+  @override
+  final String message;
+
+  SSHForwardError(this.message);
+}
+
 /// Errors that happen when the library fails to verify the host key.
 class SSHHostkeyError with SSHMessageError implements SSHError {
   @override

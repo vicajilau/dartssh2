@@ -5,7 +5,7 @@
 # explanation: this client got the algorithm wrong.
 FROM alpine:3.22
 
-RUN apk add --no-cache openssh-server openssh-sftp-server \
+RUN apk add --no-cache openssh-server openssh-sftp-server socat \
     && ssh-keygen -A \
     && adduser -D -s /bin/sh dartssh2 \
     && echo 'dartssh2:dartssh2-test-password' | chpasswd \

@@ -26,7 +26,7 @@ SSH and SFTP client written in pure Dart, aiming to be feature-rich as well as e
 -  **SSH Session**: Executing commands, spawning shells, setting environment variables, pseudo terminals, etc.
 -  **Authentication**: Supports password, in-memory private keys (`SSHKeyPair`), OpenSSH user certificates (`SSHCertificateIdentity`), external asynchronous identities (`SSHIdentity` for Secure Enclave, YubiKey/FIDO2, smart cards, OS agents), RFC 4252 §7.8 public-key probing, RFC 4252 §9 hostbased authentication, and keyboard-interactive authentication.
 -  **Host key verification**: Checks the server's host key against an OpenSSH `known_hosts` file as `ssh` does (`SSHKnownHosts`), including hashed names, `@revoked` keys and host certificates trusted through `@cert-authority` lines, or through your own callback. See [Verify the host key](#verify-the-host-key).
--  **Forwarding**: Supports local forwarding, remote forwarding, and dynamic forwarding (SOCKS5 CONNECT).
+-  **Forwarding**: Forwards local and remote ports as `ssh -L` and `ssh -R` do, also to a Unix domain socket on the server, and runs a SOCKS5 proxy as `ssh -D` does. Single channels can be opened too, such as to [connect through a jump server](#connect-through-a-jump-server).
 -  **SFTP**: Supports all operations defined in [SFTPv3 protocol](https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02) including upload, download, list, link, remove, rename, etc.
 -  **Non-blocking Key Exchange**: Automatically offloads heavy key exchange calculations (X25519, NIST Curves, DH) to background isolates on supported VM platforms, preventing the main UI thread from freezing during connection.
 
@@ -273,7 +273,7 @@ pair of both ends, see [`tool/ws_bridge.dart`](tool/ws_bridge.dart) and the
 socket in
 [`test/src/integration/web_interop_test.dart`](test/src/integration/web_interop_test.dart).
 
-Two things are not available in a browser:
+Three things are not available in a browser:
 
 - `chacha20-poly1305@openssh.com`, because PointyCastle's Poly1305 needs
   full-width 64-bit integers. In a browser it sits third in the default
@@ -282,6 +282,10 @@ Two things are not available in a browser:
 - `SftpFile.downloadToRandomAccess`, which takes a `dart:io`
   `RandomAccessFile`, and there is no local file to hand it. Use
   `SftpFile.downloadTo`, which takes a sink, or `SftpFile.read`.
+- Listening on a port or connecting to one, as `forwardLocalPort`,
+  `forwardLocalPortToUnix`, `forwardRemotePort` and `forwardDynamic` do. Use
+  `forwardLocal`, `forwardLocalUnix` and `forwardRemote`, which give you the
+  channels.
 
 Ciphers run in pure Dart in a browser, which is fine for a terminal but slow
 for large transfers. AES-GCM, the default there, handles about 0.7 MiB/s,
@@ -496,37 +500,54 @@ void main() async {
 }
 ```
 
-### Forward connections on local port 8080 to the server
+### Forward a local port through the server (`ssh -L` style)
 
 ```dart
 void main() async {
-  final serverSocket = await ServerSocket.bind('localhost', 8080);
-  await for (final socket in serverSocket) {
-    final forward = await client.forwardLocal('httpbin.org', 80);
-    forward.stream.cast<List<int>>().pipe(socket);
-    socket.pipe(forward.sink);
-  }
+  final forward = await client.forwardLocalPort(
+    'httpbin.org',
+    80,
+    bindPort: 8080, // a free port if left out
+    onConnectionError: (error, stackTrace) => print('Failed: $error'),
+  );
+
+  print('Listening on ${forward.host}:${forward.port}');
 }
 ```
 
-### Forward connections to port 2222 on the server to local port 22
+Use `forwardLocalPortToUnix` to reach a Unix domain socket on the server, such
+as Docker's:
 
 ```dart
 void main() async {
-  final forward = await client.forwardRemote(port: 2222);
-
-  if (forward == null) {
-    print('Failed to forward remote port');
-    return;
-  }
-
-  await for (final connection in forward.connections) {
-    final socket = await Socket.connect('localhost', 22);
-    connection.stream.cast<List<int>>().pipe(socket);
-    socket.pipe(connection.sink);
-  }
+  await client.forwardLocalPortToUnix('/var/run/docker.sock', bindPort: 2375);
 }
 ```
+
+### Forward a port on the server to this machine (`ssh -R` style)
+
+```dart
+void main() async {
+  final forward = await client.forwardRemotePort(
+    'localhost',
+    22,
+    bindPort: 2222, // the server picks a free port if left out
+    onConnectionError: (error, stackTrace) => print('Failed: $error'),
+  );
+
+  print('The server listens on ${forward.host}:${forward.port}');
+}
+```
+
+It throws `SSHForwardError` if the server refuses to listen.
+
+A connection that fails, such as one the target refuses, is reported to
+`onConnectionError` and does not affect the others. A forwarded port stays open
+until you `close()` it or the SSH connection ends; `done` tells when. These
+methods require `dart:io` and are not available on web runtimes.
+
+To handle each connection in your own code instead, use `forwardLocal`,
+`forwardLocalUnix` and `forwardRemote`, which give you the channels.
 
 ### Start a local SOCKS5 proxy through SSH (`ssh -D` style)
 
@@ -549,6 +570,8 @@ void main() async {
   print('SOCKS5 proxy at ${dynamicForward.host}:${dynamicForward.port}');
 }
 ```
+
+The proxy closes by itself when the SSH connection ends.
 
 This currently supports SOCKS5 `NO AUTH` + `CONNECT`.
 It requires `dart:io` and is not available on web runtimes.
@@ -770,7 +793,6 @@ void main() async {
   print(utf8.decode(await client.run('hostname'))); // -> hostname of  <target server>
 }
 ```
-}
 
 
 ## SFTP
@@ -971,10 +993,13 @@ void main() async {
 - [example/example.dart](https://github.com/vicajilau/dartssh2/blob/main/example/example.dart)
 - [example/execute.dart](https://github.com/vicajilau/dartssh2/blob/main/example/execute.dart)
 - [example/forward_local.dart](https://github.com/vicajilau/dartssh2/blob/main/example/forward_local.dart)
+- [example/forward_local_unix.dart](https://github.com/vicajilau/dartssh2/blob/main/example/forward_local_unix.dart)
 - [example/forward_remote.dart](https://github.com/vicajilau/dartssh2/blob/main/example/forward_remote.dart)
+- [example/forward_dynamic.dart](https://github.com/vicajilau/dartssh2/blob/main/example/forward_dynamic.dart)
 - [example/known_hosts.dart](https://github.com/vicajilau/dartssh2/blob/main/example/known_hosts.dart)
 - [example/pubkey.dart](https://github.com/vicajilau/dartssh2/blob/main/example/pubkey.dart)
 - [example/shell.dart](https://github.com/vicajilau/dartssh2/blob/main/example/shell.dart)
+- [example/ssh_http.dart](https://github.com/vicajilau/dartssh2/blob/main/example/ssh_http.dart)
 - [example/ssh_jump.dart](https://github.com/vicajilau/dartssh2/blob/main/example/ssh_jump.dart)
 
 ### SFTP:
@@ -982,6 +1007,7 @@ void main() async {
 - [example/sftp_list.dart](https://github.com/vicajilau/dartssh2/blob/main/example/sftp_list.dart)
 - [example/sftp_stat.dart](https://github.com/vicajilau/dartssh2/blob/main/example/sftp_stat.dart)
 - [example/sftp_upload.dart](https://github.com/vicajilau/dartssh2/blob/main/example/sftp_upload.dart)
+- [example/sftp_write.dart](https://github.com/vicajilau/dartssh2/blob/main/example/sftp_write.dart)
 - [example/sftp_filetype.dart](https://github.com/vicajilau/dartssh2/blob/main/example/sftp_filetype.dart)
 
 
@@ -1086,10 +1112,10 @@ void main() async {
 
 | **Type**            | **Decode** | **Decrypt** | **Encode** | **Encrypt** |
 |---------------------|------------|-------------|------------|-------------|
-| **RSA**             | ✔️         | ✔️          | ✔️         | WIP         |
-| **OpenSSH RSA**     | ✔️         | ✔️          | ✔️         | WIP         |
-| **OpenSSH ECDSA**   | ✔️         | ✔️          | ✔️         | WIP         |
-| **OpenSSH Ed25519** | ✔️         | ✔️          | ✔️         | WIP         |
+| **RSA**             | ✔️         | ✔️          | ✔️         | ❌          |
+| **OpenSSH RSA**     | ✔️         | ✔️          | ✔️         | ✔️          |
+| **OpenSSH ECDSA**   | ✔️         | ✔️          | ✔️         | ✔️          |
+| **OpenSSH Ed25519** | ✔️         | ✔️          | ✔️         | ✔️          |
 
 
   
