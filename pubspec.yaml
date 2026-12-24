@@ -20,7 +20,7 @@ dependencies:
   ffi: ^2.1.0
   meta: ^1.16.0
   pointycastle: ^4.0.0
-  pinenacl: ^0.6.0
+  pinenacl: ">=0.6.0 <0.8.0"
 
 dev_dependencies:
   lints: ">=4.0.0 <7.0.0"
