@@ -32,6 +32,19 @@ Future<void> joinSocket(
       .catchError((_) {});
 }
 
+/// Turns off Nagle's algorithm on [socket], as OpenSSH does on the sockets it
+/// forwards. With it on, a small write waits for the one before it to be
+/// acknowledged, about 40 ms when the peer is answering.
+///
+/// Like OpenSSH, carries on if it fails, which only makes [socket] slower.
+void setNoDelay(Socket socket) {
+  try {
+    socket.setOption(SocketOption.tcpNoDelay, true);
+  } on SocketException {
+    // Such as a connection that is already gone.
+  }
+}
+
 /// A socket and the channel it is joined to, once there is one.
 class SocketTunnel {
   Socket? socket;
