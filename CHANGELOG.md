@@ -1,4 +1,4 @@
-## Unreleased
+## [4.5.1] - 2026-12-26
 
 - Turned off Nagle's algorithm on the connection to the server and on forwarded sockets, as OpenSSH does. A request sent in small writes no longer waits about 40 ms for its answer. [#289](https://github.com/vicajilau/dartssh2/pull/289) [#290](https://github.com/vicajilau/dartssh2/pull/290)
 
