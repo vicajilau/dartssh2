@@ -61,6 +61,8 @@ class _SSHDynamicForwardImpl extends PortForwardBase
       return;
     }
 
+    setNoDelay(client);
+
     late final _SocksConnection connection;
     connection = _SocksConnection(
       client,

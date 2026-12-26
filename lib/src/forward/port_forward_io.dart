@@ -83,6 +83,7 @@ class _LocalPortForward extends _PortForward {
   final int port;
 
   void _accept(Socket socket) {
+    setNoDelay(socket);
     _open((tunnel) async {
       tunnel.socket = socket;
       final channel = tunnel.channel = await _dial(
@@ -123,6 +124,7 @@ class _RemotePortForward extends _PortForward {
     _open((tunnel) async {
       tunnel.channel = channel;
       final socket = tunnel.socket = await _connect();
+      setNoDelay(socket);
       if (isClosed) return;
       await joinSocket(socket, channel);
     });
