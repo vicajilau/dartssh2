@@ -275,7 +275,7 @@ socket in
 
 Three things are not available in a browser:
 
-- `chacha20-poly1305@openssh.com`, because PointyCastle's Poly1305 needs
+- `chacha20-poly1305@openssh.com`, because its Poly1305 needs
   full-width 64-bit integers. In a browser it sits third in the default
   cipher list, so AES-GCM or AES-CTR is negotiated instead and nothing needs
   doing. Only pinning it explicitly will fail.

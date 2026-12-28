@@ -10,8 +10,8 @@
 // running it through PointyCastle's AES-GCM cipher -- and checks it runs
 // correctly when compiled to JS.
 //
-// (PointyCastle's Poly1305 -- used by chacha20-poly1305@openssh.com -- is
-// not web-compatible for unrelated reasons; see
+// (chacha20-poly1305@openssh.com needs 64-bit integers, so it is refused on
+// the web; see chacha20_poly1305_js_test.dart and
 // openssh_chacha20_poly1305_test.dart, which stays VM-only.)
 
 import 'dart:typed_data';

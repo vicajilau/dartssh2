@@ -1,3 +1,7 @@
+## [Unreleased]
+
+- Made ChaCha20-Poly1305, the default cipher on the Dart VM except on Windows, about five times faster, with an implementation of its own in place of PointyCastle's. [#292](https://github.com/vicajilau/dartssh2/pull/292)
+
 ## [4.5.1] - 2026-12-26
 
 - Turned off Nagle's algorithm on the connection to the server and on forwarded sockets, as OpenSSH does. A request sent in small writes no longer waits about 40 ms for its answer. [#289](https://github.com/vicajilau/dartssh2/pull/289) [#290](https://github.com/vicajilau/dartssh2/pull/290)
