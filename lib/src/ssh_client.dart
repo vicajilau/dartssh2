@@ -8,6 +8,7 @@ import 'package:dartssh2/src/forward/port_forward_stub.dart'
     if (dart.library.io) 'package:dartssh2/src/forward/port_forward_io.dart';
 import 'package:dartssh2/src/forward/port_forward_types.dart';
 import 'package:dartssh2/src/forward/dynamic_forward.dart';
+import 'package:dartssh2/src/ssh_aes_gcm.dart';
 import 'package:dartssh2/src/ssh_algorithm.dart';
 import 'package:dartssh2/src/ssh_agent.dart';
 import 'package:dartssh2/src/ssh_channel.dart';
@@ -173,6 +174,14 @@ class SSHClient {
   /// Crypto algorithms available for the client.
   final SSHAlgorithms algorithms;
 
+  /// Creates the AES-GCM that encrypts this connection's packets, in place of
+  /// the library's own and of the system's on Windows. See [SSHAesGcm].
+  ///
+  /// It does not change which cipher is negotiated. ChaCha20-Poly1305 comes
+  /// before AES-GCM by default on most platforms, so put AES-GCM first in
+  /// [algorithms] to use it wherever the server allows.
+  final SSHAesGcmFactory? aesGcm;
+
   /// Function called when the first host key is received. The callback receives
   /// the host key type and fingerprint, and should return true to accept the key
   /// or false to reject it and close the connection. If this is null, all host
@@ -336,6 +345,7 @@ class SSHClient {
     this.printDebug,
     this.printTrace,
     this.algorithms = const SSHAlgorithms(),
+    this.aesGcm,
     this.onVerifyHostKey,
     this.onVerifyHostKeyBlob,
     this.identities,
@@ -379,6 +389,7 @@ class SSHClient {
       printDebug: printDebug,
       printTrace: printTrace,
       algorithms: algorithms,
+      aesGcm: aesGcm,
       onVerifyHostKey: onVerifyHostKey,
       onVerifyHostKeyBlob: onVerifyHostKeyBlob,
       onReady: _handleTransportReady,

@@ -111,6 +111,9 @@ class SSHTransport {
   /// The collection of cryptographic and transport algorithms to negotiate and use.
   final SSHAlgorithms algorithms;
 
+  /// Creates the AES-GCM to use in place of the library's own. See [SSHAesGcm].
+  final SSHAesGcmFactory? aesGcm;
+
   /// Function called when the hostkey has been received. Returns true if the
   /// hostkey is valid, false to reject key and disconnect.
   final SSHHostkeyVerifyHandler? onVerifyHostKey;
@@ -166,6 +169,7 @@ class SSHTransport {
     this.printDebug,
     this.printTrace,
     this.algorithms = const SSHAlgorithms(),
+    this.aesGcm,
     this.onVerifyHostKey,
     this.onVerifyHostKeyBlob,
     this.onReady,
@@ -301,6 +305,13 @@ class SSHTransport {
 
   /// OpenSSH ChaCha20-Poly1305 context for packets received from the other side.
   OpenSSHChaCha20Poly1305? _remoteChaChaCipher;
+
+  /// The app's AES-GCM for packets sent to the other side, if it supplies one.
+  SSHAesGcm? _localAesGcm;
+
+  /// The app's AES-GCM for packets received from the other side, if it supplies
+  /// one.
+  SSHAesGcm? _remoteAesGcm;
 
   /// The cipher key derived for encrypting outgoing data.
   Uint8List? _localCipherKey;
@@ -564,14 +575,23 @@ class SSHTransport {
       // RFC 4253 §6 requires the padding to consist of random bytes.
       ..setRange(1 + data.length, packetLength, randomBytes(paddingLength));
 
-    final encrypted = _processAead(
-      key: _localCipherKey!,
-      iv: _localIV!,
-      sequence: _localAeadPacketCount++,
-      aad: aad,
-      input: plaintext,
-      forEncryption: true,
-    );
+    final Uint8List encrypted;
+    try {
+      encrypted = _processAead(
+        key: _localCipherKey!,
+        iv: _localIV!,
+        sequence: _localAeadPacketCount++,
+        aad: aad,
+        input: plaintext,
+        forEncryption: true,
+      );
+    } catch (error, stackTrace) {
+      if (aesGcm == null) rethrow;
+      // The packet is lost, so the connection cannot go on. As when a write
+      // fails, [done] says why, and not whoever happened to send the packet.
+      closeWithError(SSHInternalError(error), stackTrace);
+      return;
+    }
 
     final buffer = BytesBuilder(copy: false)
       ..add(aad)
@@ -596,6 +616,17 @@ class SSHTransport {
     required bool forEncryption,
   }) {
     final nonce = _nonceForSequence(iv, sequence);
+    final supplied = forEncryption ? _localAesGcm : _remoteAesGcm;
+    if (supplied != null) {
+      return _processSuppliedAesGcm(
+        supplied,
+        nonce: nonce,
+        aad: aad,
+        input: input,
+        forEncryption: forEncryption,
+      );
+    }
+
     final accelerated = tryWindowsAesGcm(
       key: key,
       nonce: nonce,
@@ -611,6 +642,90 @@ class SSHTransport {
       AEADParameters(KeyParameter(key), 128, nonce, aad),
     );
     return cipher.process(input);
+  }
+
+  /// Runs the app's [cipher] on one packet and checks what comes back.
+  Uint8List _processSuppliedAesGcm(
+    SSHAesGcm cipher, {
+    required Uint8List nonce,
+    required Uint8List aad,
+    required Uint8List input,
+    required bool forEncryption,
+  }) {
+    final Uint8List output;
+    if (forEncryption) {
+      output = cipher.encrypt(nonce, aad, input);
+    } else {
+      try {
+        output = cipher.decrypt(nonce, aad, input);
+      } catch (error, stackTrace) {
+        Error.throwWithStackTrace(
+          SSHPacketError('AEAD authentication failed: $error'),
+          stackTrace,
+        );
+      }
+    }
+
+    final expected = input.length + (forEncryption ? 16 : -16);
+    if (output.length != expected) {
+      throw StateError(
+        'SSHAesGcm.${forEncryption ? 'encrypt' : 'decrypt'} returned '
+        '${output.length} bytes instead of $expected',
+      );
+    }
+
+    // The app may use its buffer again, and whoever gets the payload may hold
+    // onto it. What is encrypted is copied into the packet to send.
+    return forEncryption ? output : Uint8List.fromList(output);
+  }
+
+  /// The app's AES-GCM for [key], or null if it doesn't supply one.
+  SSHAesGcm? _createAesGcm(Uint8List key) {
+    final create = aesGcm;
+    if (create == null) return null;
+    // Sending NEWKEYS may have failed.
+    if (isClosed) throw SSHStateError('Transport is closed');
+
+    final SSHAesGcm cipher;
+    try {
+      cipher = create(Uint8List.fromList(key));
+    } catch (error, stackTrace) {
+      // At once, so that nothing more is sent with the keys being replaced.
+      closeWithError(SSHInternalError(error), stackTrace);
+      rethrow;
+    }
+    if (isClosed) {
+      // The app closed it just now, before this object was in use.
+      _disposeAesGcm(cipher);
+      throw SSHStateError('Transport is closed');
+    }
+    return cipher;
+  }
+
+  /// Disposes of the app's AES-GCM for packets sent, if there is one. The field
+  /// is cleared first, so that nothing can use or dispose of it again.
+  void _releaseLocalAesGcm() {
+    final cipher = _localAesGcm;
+    _localAesGcm = null;
+    if (cipher != null) _disposeAesGcm(cipher);
+  }
+
+  /// Like [_releaseLocalAesGcm], for packets received.
+  void _releaseRemoteAesGcm() {
+    final cipher = _remoteAesGcm;
+    _remoteAesGcm = null;
+    if (cipher != null) _disposeAesGcm(cipher);
+  }
+
+  void _disposeAesGcm(SSHAesGcm cipher) {
+    try {
+      cipher.dispose();
+    } catch (error) {
+      // Nothing the app throws here, the log included, may stop the closing.
+      Future.microtask(
+        () => printDebug?.call('SSHAesGcm.dispose failed: $error'),
+      ).ignore();
+    }
   }
 
   /// Generates the AEAD nonce for a given [iv] and packet [sequence] number.
@@ -645,6 +760,8 @@ class SSHTransport {
       SSHStateError('Transport closed before the key exchange completed'),
       StackTrace.current,
     );
+    _releaseLocalAesGcm();
+    _releaseRemoteAesGcm();
     try {
       await socket.close();
     } catch (error) {
@@ -664,6 +781,8 @@ class SSHTransport {
     _socketSubscription = null;
     _doneCompleter.completeError(error, stackTrace ?? StackTrace.current);
     _failPendingRekey(error, stackTrace ?? StackTrace.current);
+    _releaseLocalAesGcm();
+    _releaseRemoteAesGcm();
     socket.destroy();
   }
 
@@ -1245,6 +1364,7 @@ class SSHTransport {
   void _applyLocalKeys() {
     final cipherType = isClient ? _clientCipherType : _serverCipherType;
     if (cipherType == null) throw StateError('No cipher type selected');
+    _releaseLocalAesGcm();
 
     if (cipherType == SSHCipherType.chacha20poly1305) {
       final key = _deriveKey(
@@ -1274,6 +1394,7 @@ class SSHTransport {
     );
 
     if (cipherType.isAead) {
+      _localAesGcm = _createAesGcm(cipherKey);
       _localCipherType = cipherType;
       _localMacType = null;
       _localChaChaCipher = null;
@@ -1314,6 +1435,7 @@ class SSHTransport {
   void _applyRemoteKeys() {
     final cipherType = isClient ? _serverCipherType : _clientCipherType;
     if (cipherType == null) throw StateError('No cipher type selected');
+    _releaseRemoteAesGcm();
 
     if (cipherType == SSHCipherType.chacha20poly1305) {
       final key = _deriveKey(
@@ -1343,6 +1465,7 @@ class SSHTransport {
     );
 
     if (cipherType.isAead) {
+      _remoteAesGcm = _createAesGcm(cipherKey);
       _remoteCipherType = cipherType;
       _remoteMacType = null;
       _remoteChaChaCipher = null;

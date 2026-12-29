@@ -53,6 +53,7 @@ Object? get skipWithoutLocalSshd => hasLocalSshd
 /// A client connected to the OpenSSH server started by CI.
 Future<SSHClient> getLocalClient({
   SSHAlgorithms algorithms = const SSHAlgorithms(),
+  SSHAesGcmFactory? aesGcm,
   String username = localSshdUser,
   bool pipelineChannelRequests = false,
 }) async {
@@ -61,6 +62,7 @@ Future<SSHClient> getLocalClient({
     username: username,
     onPasswordRequest: () => localSshdPassword,
     algorithms: algorithms,
+    aesGcm: aesGcm,
     pipelineChannelRequests: pipelineChannelRequests,
   );
 }

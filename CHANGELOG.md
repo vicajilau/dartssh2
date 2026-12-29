@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Added `SSHClient.aesGcm`, with which an app can supply its own AES-GCM, for example one that uses the processor's AES instructions on Android. Nothing changes unless it is set. [#295](https://github.com/vicajilau/dartssh2/pull/295)
 - Made ChaCha20-Poly1305, the default cipher on the Dart VM except on Windows, about five times faster, with an implementation of its own in place of PointyCastle's. [#292](https://github.com/vicajilau/dartssh2/pull/292)
 
 ## [4.5.1] - 2026-12-26

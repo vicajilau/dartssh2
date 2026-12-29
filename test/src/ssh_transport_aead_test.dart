@@ -336,6 +336,35 @@ void main() {
       }
     });
 
+    // Here so that it also runs on Windows in CI, where the system's CNG
+    // provider would encrypt the packet otherwise.
+    test('an AES-GCM from the app takes precedence over any other', () {
+      final socket = _CaptureSSHSocket();
+      final transport = SSHTransport(socket, aesGcm: (_) => _Marker());
+      transportTestHooks(transport)
+        ..kexType = SSHKexType.x25519
+        ..sharedSecret = BigInt.one
+        ..exchangeHash = Uint8List(32)
+        ..sessionId = Uint8List(32)
+        ..clientCipherType = SSHCipherType.aes256gcm
+        ..serverCipherType = SSHCipherType.aes256gcm
+        ..applyLocalKeys()
+        ..applyRemoteKeys()
+        ..kexInProgress = false;
+
+      transport.sendPacket(Uint8List.fromList([94, 1, 2]));
+      final packet = socket.packets.last;
+      expect(packet, [0, 0, 0, 16, ...List.filled(32, 0xaa)]);
+
+      transportTestHooks(transport).buffer.add(packet);
+      expect(
+        transportTestHooks(transport).consumePacket(),
+        List.filled(11, 4),
+      );
+
+      transport.close();
+    });
+
     test('reports AEAD authentication failure when packet is tampered',
         () async {
       for (final cipherType in [
@@ -735,6 +764,21 @@ void main() {
       transport.close();
     });
   });
+}
+
+/// Not AES-GCM at all, so its packets cannot come from anywhere else.
+class _Marker implements SSHAesGcm {
+  @override
+  Uint8List encrypt(Uint8List nonce, Uint8List aad, Uint8List plaintext) =>
+      Uint8List(plaintext.length + 16)
+        ..fillRange(0, plaintext.length + 16, 0xaa);
+
+  @override
+  Uint8List decrypt(Uint8List nonce, Uint8List aad, Uint8List input) =>
+      Uint8List(input.length - 16)..fillRange(0, input.length - 16, 4);
+
+  @override
+  void dispose() {}
 }
 
 class _CaptureSSHSocket implements SSHSocket {
