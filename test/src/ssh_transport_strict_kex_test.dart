@@ -254,6 +254,8 @@ void main() {
       transportTestHooks(transport).serverCipherType = SSHCipherType.aes128ctr;
       transportTestHooks(transport).clientMacType = SSHMacType.hmacSha256;
       transportTestHooks(transport).serverMacType = SSHMacType.hmacSha256;
+      transportTestHooks(transport).nextKexMessage =
+          SSH_Message_NewKeys.messageId;
     }
 
     test('local sequence number resets after sending NEWKEYS', () {

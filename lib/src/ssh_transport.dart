@@ -383,6 +383,12 @@ class SSHTransport {
   bool get strictKex => _strictKex;
   var _strictKex = false;
 
+  /// The one key exchange message that the other side may send next.
+  ///
+  /// Each comes once in an exchange, and in order: SSH_MSG_KEXINIT, the group if
+  /// it is a group exchange, the reply, SSH_MSG_NEWKEYS.
+  int _nextKexMessage = SSH_Message_KexInit.messageId;
+
   /// Set when a received SSH_MSG_NEWKEYS asks for a sequence number reset, so
   /// that the reset happens after [_processPackets] is done with the packet
   /// rather than being undone by the trailing increment.
@@ -1790,11 +1796,14 @@ class SSHTransport {
         );
         return;
       case SSH_Message_KexInit.messageId:
+        _advanceKex(messageId);
         return _handleMessageKexInit(message);
       case SSH_Message_KexDH_Reply.messageId:
       case SSH_Message_KexDH_GexReply.messageId:
+        _advanceKex(messageId);
         return _handleMessageKexReply(message);
       case SSH_Message_NewKeys.messageId:
+        _advanceKex(messageId);
         return _handleMessageNewKeys(message);
       case SSH_Message_ExtInfo.messageId:
         if (_onlyKexMessagesAllowed) {
@@ -1830,6 +1839,24 @@ class SSHTransport {
   /// is still to come: RFC 4253 §7.1 requires processing what is in flight.
   bool get _onlyKexMessagesAllowed =>
       _kexInProgress && (_isFirstKex || _receivedKexInit);
+
+  /// Ends the connection if [messageId] is not the key exchange message that is
+  /// due, so that none is taken twice or out of order.
+  void _advanceKex(int messageId) {
+    if (messageId != _nextKexMessage) {
+      throw SSHHandshakeError(
+        'Unexpected key exchange message $messageId, expected $_nextKexMessage',
+      );
+    }
+    _nextKexMessage = switch (messageId) {
+      // The number of the group in a group exchange, too.
+      SSH_Message_KexInit.messageId => SSH_Message_KexDH_Reply.messageId,
+      SSH_Message_KexDH_Reply.messageId when _kexType!.isGroupExchange =>
+        SSH_Message_KexDH_GexReply.messageId,
+      SSH_Message_NewKeys.messageId => SSH_Message_KexInit.messageId,
+      _ => SSH_Message_NewKeys.messageId,
+    };
+  }
 
   /// Handles a message that is not valid during the current key exchange.
   ///
@@ -2450,6 +2477,8 @@ class SSHTransportTestHooks {
   set sentKexInit(bool value) => _transport._sentKexInit = value;
 
   set isFirstKex(bool value) => _transport._isFirstKex = value;
+
+  set nextKexMessage(int value) => _transport._nextKexMessage = value;
 
   set strictKex(bool value) => _transport._strictKex = value;
 
