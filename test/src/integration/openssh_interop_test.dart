@@ -232,6 +232,26 @@ void main() {
         await client.close();
       });
 
+      test('a rekey during a download loses nothing', () async {
+        const size = 20000000;
+        final client = await getLocalClient();
+        final session = await client.execute('head -c $size /dev/zero');
+
+        var received = 0;
+        var rekeys = 0;
+        await for (final data in session.stdout) {
+          received += data.length;
+          if (received > size ~/ 4 * (rekeys + 1)) {
+            rekeys++;
+            client.rekey();
+          }
+        }
+
+        expect(received, size);
+        expect(rekeys, 3);
+        await client.close();
+      });
+
       test('repeated rekeys are safe', () async {
         final client = await getLocalClient();
 

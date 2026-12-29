@@ -362,6 +362,11 @@ class SSHTransport {
   /// exchange round. This is reset when the exchange finishes.
   bool _sentKexInit = false;
 
+  /// Whether the other side has sent its SSH_MSG_KEXINIT for the ongoing key
+  /// exchange round. Until then it may not know of the round, and what it sends
+  /// is as valid as before. This is reset when the exchange finishes.
+  bool _receivedKexInit = false;
+
   /// Whether the initial key exchange is still running. The strict key exchange
   /// and EXT_INFO indicators are only valid in the first SSH_MSG_KEXINIT, so
   /// they are advertised and read while this is `true`.
@@ -1792,12 +1797,12 @@ class SSHTransport {
       case SSH_Message_NewKeys.messageId:
         return _handleMessageNewKeys(message);
       case SSH_Message_ExtInfo.messageId:
-        if (_kexInProgress) {
+        if (_onlyKexMessagesAllowed) {
           return _handleUnexpectedKexMessage(messageId);
         }
         return _handleMessageExtInfo(message);
       default:
-        if (_kexInProgress) {
+        if (_onlyKexMessagesAllowed) {
           return _handleUnexpectedKexMessage(messageId);
         }
 
@@ -1818,6 +1823,13 @@ class SSHTransport {
         _sendUnimplemented(messageId);
     }
   }
+
+  /// Whether the other side may only send messages of the key exchange now.
+  ///
+  /// Not yet if this side started a rekey and the other side's SSH_MSG_KEXINIT
+  /// is still to come: RFC 4253 §7.1 requires processing what is in flight.
+  bool get _onlyKexMessagesAllowed =>
+      _kexInProgress && (_isFirstKex || _receivedKexInit);
 
   /// Handles a message that is not valid during the current key exchange.
   ///
@@ -1911,6 +1923,7 @@ class SSHTransport {
     final message = SSH_Message_KexInit.decode(payload);
     printTrace?.call('<- $socket: $message');
     _remoteKexInit = payload;
+    _receivedKexInit = true;
 
     if (_isFirstKex) {
       _negotiateStrictKex(message);
@@ -2198,6 +2211,7 @@ class SSHTransport {
     // Key exchange round finished.
     _kexInProgress = false;
     _sentKexInit = false;
+    _receivedKexInit = false;
     _isFirstKex = false;
     _kex = null;
 
