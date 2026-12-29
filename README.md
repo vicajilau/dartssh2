@@ -1103,6 +1103,62 @@ void main() async {
 }
 ```
 
+### Supply your own AES-GCM
+
+Except on Windows, AES-GCM runs in pure Dart, at about 1 MiB/s, although
+nearly every phone and PC has instructions for AES. An app that can reach them,
+with `dart:ffi` or `package:jni`, can supply its own AES-GCM. On an Android
+phone, `javax.crypto` called through `package:jni` encrypted a 32 KiB packet in
+10 µs, against 130 µs for ChaCha20-Poly1305 in Dart
+([#293](https://github.com/vicajilau/dartssh2/issues/293)).
+
+Implement `SSHAesGcm`, whose documentation says what the calls may expect, and
+put AES-GCM first in the cipher list, since by default ChaCha20-Poly1305 comes
+before it on most platforms:
+
+```dart
+class MyAesGcm implements SSHAesGcm {
+  MyAesGcm(Uint8List key);
+
+  @override
+  Uint8List encrypt(Uint8List nonce, Uint8List aad, Uint8List plaintext) {
+    // Return the ciphertext, followed by the tag.
+  }
+
+  @override
+  Uint8List decrypt(Uint8List nonce, Uint8List aad, Uint8List ciphertextAndTag) {
+    // Return the plaintext, or throw if the tag is wrong.
+  }
+
+  @override
+  void dispose() {
+    // Release the key.
+  }
+}
+
+void main() async {
+  final client = SSHClient(
+    socket,
+    username: '<username>',
+    aesGcm: MyAesGcm.new,
+    algorithms: const SSHAlgorithms(
+      cipher: [
+        SSHCipherType.aes256gcm,
+        SSHCipherType.aes128gcm,
+        SSHCipherType.chacha20poly1305,
+        SSHCipherType.aes256ctr,
+      ],
+    ),
+  );
+}
+```
+
+Each key exchange creates one object for each direction for which AES-GCM is
+selected, and the client disposes of it when new keys replace it or the
+connection ends. An AES-GCM from the app also takes precedence over the
+system's on Windows. The calls are synchronous, so platform channels and the
+browser's WebCrypto cannot be used.
+
 ### Protocol hardening
 
 - **Strict key exchange** (`kex-strict-c-v00@openssh.com`) is negotiated automatically and enabled whenever the server supports it. It is the countermeasure against the Terrapin attack ([CVE-2023-48795](https://terrapin-attack.com)): packet sequence numbers are reset after every `SSH_MSG_NEWKEYS`, and the optional `SSH_MSG_IGNORE` / `SSH_MSG_UNIMPLEMENTED` / `SSH_MSG_DEBUG` messages are rejected while a key exchange is running. `SSHClient.strictKex` reports whether it is active on a live connection.

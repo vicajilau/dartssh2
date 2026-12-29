@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:test/test.dart';
 
+import '../../app_aes_gcm.dart';
 import '../../test_utils.dart';
 
 /// Interop tests against a real OpenSSH server.
@@ -115,6 +116,60 @@ void main() {
         );
         expect(await client.run('echo mac'), isNotEmpty);
         await client.close();
+      });
+    }
+
+    for (final cipher in const [
+      SSHCipherType.aes256gcm,
+      SSHCipherType.aes128gcm,
+    ]) {
+      test('${cipher.name} runs on an AES-GCM from the app', () async {
+        final objects = <AppAesGcm>[];
+        SSHAesGcm create(Uint8List key) => (objects..add(AppAesGcm(key))).last;
+        final algorithms = SSHAlgorithms(cipher: [cipher]);
+
+        final jump = await getLocalClient(
+          algorithms: algorithms,
+          aesGcm: create,
+        );
+        // The same server again, through a channel of the first connection.
+        final client = SSHClient(
+          await jump.forwardLocal('127.0.0.1', 2222),
+          username: localSshdUser,
+          onPasswordRequest: () => localSshdPassword,
+          algorithms: algorithms,
+          aesGcm: create,
+        );
+        expect(await client.run('echo before'), 'before\n'.codeUnits);
+        await client.rekey();
+        await jump.rekey();
+
+        final sftp = await client.sftp();
+        final data = Uint8List.fromList(
+          List.generate(100000, (i) => (i * 31) & 0xff),
+        );
+        final name = 'app-aes-gcm-${cipher.keySize}';
+        final file = await sftp.open(
+          name,
+          mode: SftpFileOpenMode.create |
+              SftpFileOpenMode.truncate |
+              SftpFileOpenMode.write |
+              SftpFileOpenMode.read,
+        );
+        await file.writeBytes(data);
+        expect(await file.readBytes(), data);
+        await file.close();
+        await sftp.remove(name);
+
+        expect(objects, hasLength(8));
+        expect(
+          objects.every((object) => object.encrypted + object.decrypted > 0),
+          isTrue,
+        );
+        // Ending the outer connection ends the inner one with it.
+        await jump.close();
+        await client.done.then((_) {}, onError: (_) {});
+        expect(objects.map((object) => object.disposed), everyElement(1));
       });
     }
 
