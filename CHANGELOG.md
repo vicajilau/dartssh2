@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Fixed `SSHClient.rekey()` losing what the server sent before it saw the request: a download in progress stalled or came out damaged. [#297](https://github.com/vicajilau/dartssh2/pull/297)
 - Added `SSHClient.aesGcm`, with which an app can supply its own AES-GCM, for example one that uses the processor's AES instructions on Android. Nothing changes unless it is set. [#295](https://github.com/vicajilau/dartssh2/pull/295)
 - Made ChaCha20-Poly1305, the default cipher on the Dart VM except on Windows, about five times faster, with an implementation of its own in place of PointyCastle's. [#292](https://github.com/vicajilau/dartssh2/pull/292)
 

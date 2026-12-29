@@ -6,6 +6,7 @@ import 'package:dartssh2/src/ssh_transport.dart';
 import 'package:dartssh2/src/kex/kex_x25519.dart';
 import 'package:dartssh2/src/message/msg_kex_ecdh.dart';
 import 'package:dartssh2/src/message/msg_kex.dart';
+import 'package:dartssh2/src/message/msg_unimplemented.dart';
 import 'package:dartssh2/src/ssh_message.dart';
 import 'package:dartssh2/src/ssh_packet.dart';
 import 'package:dartssh2/src/utils/cipher_ext.dart';
@@ -777,6 +778,60 @@ void main() {
       );
 
       await Future.wait([first, second]);
+
+      await transport.close();
+    });
+
+    test('messages sent before the server saw our KEXINIT are still handled',
+        () async {
+      final socket = _CaptureSSHSocket();
+      final received = <Uint8List>[];
+      final transport = SSHTransport(
+        socket,
+        disableHostkeyVerification: true,
+        onMessage: (message) {
+          received.add(message);
+          return true;
+        },
+      );
+      final hooks = transportTestHooks(transport);
+      primeForRekey(transport, socket);
+      hooks.isFirstKex = false;
+
+      final rekeyDone = transport.rekey();
+      expect(countKexInits(socket), 1);
+      socket.packets.clear();
+
+      // In flight when our KEXINIT went out (RFC 4253 section 7.1).
+      final channelData = Uint8List.fromList([94, 1, 2, 3]);
+      await hooks.handleMessage(channelData);
+      expect(received, [channelData]);
+      expect(socket.packets, isEmpty);
+
+      // The server's KEXINIT ends that: only the key exchange may follow.
+      await hooks.handleMessage(SSH_Message_KexInit(
+        kexAlgorithms: [SSHKexType.x25519.name],
+        serverHostKeyAlgorithms: [SSHHostkeyType.ed25519.name],
+        encryptionClientToServer: [SSHCipherType.chacha20poly1305.name],
+        encryptionServerToClient: [SSHCipherType.chacha20poly1305.name],
+        macClientToServer: const [],
+        macServerToClient: const [],
+        compressionClientToServer: const ['none'],
+        compressionServerToClient: const ['none'],
+        firstKexPacketFollows: false,
+      ).encode());
+      socket.packets.clear();
+      await hooks.handleMessage(channelData);
+      expect(received, hasLength(1));
+      expect(socket.packets.single[5], SSH_Message_Unimplemented.messageId);
+
+      await completeExchange(
+        transport,
+        Uint8List.fromList(List<int>.filled(32, 7)),
+      );
+      await rekeyDone;
+      await hooks.handleMessage(channelData);
+      expect(received, hasLength(2));
 
       await transport.close();
     });
