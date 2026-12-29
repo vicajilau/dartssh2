@@ -11,6 +11,7 @@ import 'package:dartssh2/src/forward/port_forward_io.dart';
 import 'package:test/test.dart';
 
 import '../forward_utils.dart';
+import '../socket_buffers.dart';
 
 /// Forwards with real sockets and real channels, whose server side is a
 /// [TestRemote]. An error nobody handles fails the test it escapes from.
@@ -110,7 +111,9 @@ void main() {
     });
 
     test('does not read more than the server does', () async {
-      const size = 50 * mib;
+      // A window, and what the socket held when it was read.
+      final most = TestRemote.window + socketsHold + 8 * mib;
+      final size = most + 32 * mib;
       final forward = await startLocal();
       final peer = await connect(forward);
       final remote = remotes.single;
@@ -118,8 +121,7 @@ void main() {
       unawaited(peer.socket.close());
       await until(() => remote.channel.given > 0);
       await settled(() => remote.channel.given);
-      // What was waiting in the socket is read at once.
-      expect(remote.channel.given, lessThan(size ~/ 3));
+      expect(remote.channel.given, lessThan(most));
 
       remote.read();
       await until(() => remote.receivedEOF);

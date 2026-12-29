@@ -32,12 +32,14 @@ Future<void> settled(int Function() value) async {
 /// and gives none beyond the first until told to [read].
 class TestRemote {
   static const packetSize = 32768;
-  static const _window = 2 * mib;
+
+  /// What it lets the channel send before it reads.
+  static const window = 2 * mib;
 
   late final controller = SSHChannelController(
     localId: 0,
     localMaximumPacketSize: packetSize,
-    localInitialWindowSize: _window,
+    localInitialWindowSize: window,
     remoteId: 0,
     remoteMaximumPacketSize: packetSize,
     remoteInitialWindowSize: 2 * packetSize,
@@ -52,7 +54,7 @@ class TestRemote {
   var receivedEOF = false;
   var closed = false;
 
-  var _credit = _window;
+  var _credit = window;
   var _ungranted = 0;
   var _reading = false;
 

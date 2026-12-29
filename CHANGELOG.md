@@ -1,4 +1,4 @@
-## [Unreleased]
+## Unreleased
 
 - Made ChaCha20-Poly1305, the default cipher on the Dart VM except on Windows, about five times faster, with an implementation of its own in place of PointyCastle's. [#292](https://github.com/vicajilau/dartssh2/pull/292)
 
