@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:dartssh2/src/utils/cipher_ext.dart';
+import 'package:dartssh2/src/utils/chacha20_poly1305.dart';
 import 'package:dartssh2/src/utils/int.dart';
 import 'package:pointycastle/export.dart';
 
@@ -44,36 +44,18 @@ class OpenSSHChaCha20Poly1305 {
     }
 
     final nonce = _nonce(sequenceNumber);
-    final encryptedLength = _cryptLength(
-      Uint8List.sublistView(packet, 0, encryptedLengthSize),
-      nonce,
+    final sealed = Uint8List(packet.length + tagSize)
+      ..setRange(0, packet.length, packet);
+    final length = Uint8List.sublistView(sealed, 0, encryptedLengthSize);
+    final body =
+        Uint8List.sublistView(sealed, encryptedLengthSize, packet.length);
+    chacha20Xor(_lengthKey, nonce, 0, length);
+    chacha20Xor(_payloadKey, nonce, 1, body);
+    final tag = poly1305(
+      _poly1305Key(nonce),
+      Uint8List.sublistView(sealed, 0, packet.length),
     );
-
-    final payloadCipher = _payloadCipher(nonce);
-    final poly1305Key = _poly1305Key(payloadCipher);
-    final encryptedBody = Uint8List(packet.length - encryptedLengthSize);
-    payloadCipher.processBytes(
-      packet,
-      encryptedLengthSize,
-      encryptedBody.length,
-      encryptedBody,
-      0,
-    );
-
-    final tag = _authenticationTag(
-      encryptedLength,
-      encryptedBody,
-      poly1305Key,
-    );
-
-    return Uint8List(packet.length + tagSize)
-      ..setRange(0, encryptedLengthSize, encryptedLength)
-      ..setRange(
-        encryptedLengthSize,
-        packet.length,
-        encryptedBody,
-      )
-      ..setRange(packet.length, packet.length + tagSize, tag);
+    return sealed..setRange(packet.length, sealed.length, tag);
   }
 
   /// Decrypts the encrypted four-byte packet length without authenticating it.
@@ -111,78 +93,37 @@ class OpenSSHChaCha20Poly1305 {
     }
 
     final ciphertextLength = packet.length - tagSize;
-    final encryptedLength = Uint8List.sublistView(
-      packet,
-      0,
-      encryptedLengthSize,
-    );
-    final encryptedBody = Uint8List.sublistView(
-      packet,
-      encryptedLengthSize,
-      ciphertextLength,
-    );
+    final ciphertext = Uint8List.sublistView(packet, 0, ciphertextLength);
     final actualTag = Uint8List.sublistView(packet, ciphertextLength);
 
     final nonce = _nonce(sequenceNumber);
-    final payloadCipher = _payloadCipher(nonce);
-    final expectedTag = _authenticationTag(
-      encryptedLength,
-      encryptedBody,
-      _poly1305Key(payloadCipher),
-    );
-
+    final expectedTag = poly1305(_poly1305Key(nonce), ciphertext);
     if (!_constantTimeEquals(expectedTag, actualTag)) {
       throw InvalidCipherTextException(
         'OpenSSH ChaCha20-Poly1305 authentication failed',
       );
     }
 
-    final plaintextLength = _cryptLength(encryptedLength, nonce);
-    final plaintextBody = Uint8List(encryptedBody.length);
-    payloadCipher.processBytes(
-      encryptedBody,
-      0,
-      encryptedBody.length,
-      plaintextBody,
-      0,
-    );
-
-    return Uint8List(ciphertextLength)
-      ..setRange(0, encryptedLengthSize, plaintextLength)
-      ..setRange(encryptedLengthSize, ciphertextLength, plaintextBody);
+    final plaintext = Uint8List.fromList(ciphertext);
+    final length = Uint8List.sublistView(plaintext, 0, encryptedLengthSize);
+    final body = Uint8List.sublistView(plaintext, encryptedLengthSize);
+    chacha20Xor(_lengthKey, nonce, 0, length);
+    chacha20Xor(_payloadKey, nonce, 1, body);
+    return plaintext;
   }
 
   Uint8List _cryptLength(Uint8List input, Uint8List nonce) {
-    final cipher = ChaCha20Engine()
-      ..init(true, ParametersWithIV(KeyParameter(_lengthKey), nonce));
-    final output = Uint8List(encryptedLengthSize);
-    cipher.processBytes(input, 0, encryptedLengthSize, output, 0);
+    final output = Uint8List.fromList(input);
+    chacha20Xor(_lengthKey, nonce, 0, output);
     return output;
   }
 
-  ChaCha20Engine _payloadCipher(Uint8List nonce) {
-    return ChaCha20Engine()
-      ..init(true, ParametersWithIV(KeyParameter(_payloadKey), nonce));
-  }
-
-  Uint8List _poly1305Key(ChaCha20Engine cipher) {
-    // OpenSSH generates 32 key bytes at counter zero, then explicitly seeks
-    // to counter one for the packet body. Processing a full block here leaves
-    // PointyCastle at exactly the same counter-one position.
-    final firstBlock = Uint8List(64);
-    cipher.processBytes(firstBlock, 0, firstBlock.length, firstBlock, 0);
-    return Uint8List.sublistView(firstBlock, 0, 32);
-  }
-
-  Uint8List _authenticationTag(
-    Uint8List encryptedLength,
-    Uint8List encryptedBody,
-    Uint8List poly1305Key,
-  ) {
-    final mac = Poly1305()..init(KeyParameter(poly1305Key));
-    mac.updateAll(encryptedLength);
-    mac.updateAll(encryptedBody);
-    return mac.finish();
+  /// The first 32 bytes of the key stream at counter zero. The packet body
+  /// begins at counter one.
+  Uint8List _poly1305Key(Uint8List nonce) {
+    final block = Uint8List(64);
+    chacha20Xor(_payloadKey, nonce, 0, block);
+    return Uint8List.sublistView(block, 0, 32);
   }
 
   Uint8List _nonce(int sequenceNumber) {
