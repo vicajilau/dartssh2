@@ -11,6 +11,14 @@ import 'package:dartssh2/src/message/msg_channel.dart';
 import 'package:test/test.dart';
 
 import '../forward_utils.dart';
+import '../socket_buffers.dart';
+
+/// What a connection can hold while one end isn't reading: a window, what
+/// the sockets hold, and what is on its way. Not all of [_size].
+final _most = TestRemote.window + socketsHold + 8 * mib;
+
+/// More than [_most], in whole MiB.
+final _size = (_most ~/ mib + 32) * mib;
 
 /// How a SOCKS connection ends, with real clients and real channels, whose
 /// server side is a [TestRemote]. An error nobody handles fails the test it
@@ -56,14 +64,13 @@ void main() {
       await start();
       final client = await _SocksClient.connect(forward.port);
       client.pause();
-      unawaited(remotes.single.send(100 * mib));
+      unawaited(remotes.single.send(_size));
 
       await settled(() => remotes.single.sent);
-      // A window and what the sockets hold, not all of it in memory.
-      expect(remotes.single.sent, lessThan(30 * mib));
+      expect(remotes.single.sent, lessThan(_most));
 
       client.resume();
-      await until(() => remotes.single.sent == 100 * mib);
+      await until(() => remotes.single.sent == _size);
     });
 
     test('cancelled by the client closes the channel', () async {
@@ -117,7 +124,7 @@ void main() {
     });
 
     test('waits for a remote that is not reading', () async {
-      const size = 100;
+      final size = _size ~/ mib;
       await start();
       final client = await _SocksClient.connect(forward.port);
       final remote = remotes.single;
@@ -130,8 +137,7 @@ void main() {
         await client.socket.close();
       }());
       await settled(() => sent);
-      // What the sockets hold, not all of it in memory.
-      expect(sent, lessThan(30));
+      expect(sent * mib, lessThan(_most));
 
       remote.read();
       await until(() => remote.receivedEOF);
